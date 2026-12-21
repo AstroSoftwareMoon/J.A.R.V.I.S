@@ -8,7 +8,7 @@ edition = "2021"
 license = "MIT"
 authors = ["J.A.R.V.I.S. contributors"]
 repository = "https://github.com/AstroSoftwareMoon/J.A.R.V.I.S"
-rust-version = "1.87"
+rust-version = "1.88"
 
 [workspace.dependencies]
 jarvis-core = { path = "crates/jarvis-core" }

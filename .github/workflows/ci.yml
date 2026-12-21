@@ -18,8 +18,10 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      # Pinned so new lints in future Rust releases do not break the build.
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: "1.100"
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
       - name: Linux dependencies
@@ -31,6 +33,6 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
       - name: Build (release)
-        run: cargo build --release
+        run: cargo build --release --locked

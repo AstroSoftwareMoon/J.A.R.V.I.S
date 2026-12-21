@@ -41,9 +41,19 @@ El HUD está dibujado entero con vectores (sin imágenes): un reactor animado co
 
 ## 🚀 Instalación
 
+### Opción rápida: descargar binarios
+
+Descargue el archivo de su sistema desde **[Releases](https://github.com/AstroSoftwareMoon/J.A.R.V.I.S/releases/latest)** (Linux x86_64, Windows x86_64 y macOS Apple Silicon / Intel), descomprímalo y siga en el [paso 3](#3-darle-un-cerebro).
+
+* **Linux:** necesita `libasound2` y, en X11, `libxkbcommon-x11-0`.
+* **macOS:** los binarios no están firmados: `xattr -dr com.apple.quarantine <carpeta>`.
+* **Windows:** si SmartScreen avisa, pulse *Más información → Ejecutar de todas formas*.
+
+### Opción completa: compilar desde el código
+
 ### 1. Requisitos
 
-* **Rust** 1.87 o superior → <https://rustup.rs>
+* **Rust** 1.88 o superior → <https://rustup.rs>
 * **Linux** (Debian/Ubuntu): `sudo apt install build-essential pkg-config libasound2-dev`
   * Opcional para sacarle todo el partido: `espeak-ng` (voz), `playerctl` (música), `libnotify-bin` (notificaciones), `grim` o `gnome-screenshot`/`scrot` (capturas).
 * **Windows** y **macOS**: no hace falta nada más.
