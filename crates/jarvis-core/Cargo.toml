@@ -1,0 +1,28 @@
+[package]
+name = "jarvis-core"
+description = "J.A.R.V.I.S. core: LLM providers, agent loop, tools, memory, MCP"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+tokio.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+async-trait.workspace = true
+futures-util.workspace = true
+tracing.workspace = true
+base64.workspace = true
+chrono.workspace = true
+image.workspace = true
+toml = "0.8"
+directories = "6"
+sysinfo = "0.33"
+regex = "1"
+url = "2"
+open = "5"
+evalexpr = "12"
+arboard = { version = "3", default-features = false }

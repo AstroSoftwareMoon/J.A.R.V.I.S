@@ -1,0 +1,27 @@
+[package]
+name = "jarvis-voice"
+description = "J.A.R.V.I.S. voice: microphone capture, VAD, Whisper STT, wake word, multi-engine TTS"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[features]
+default = ["audio"]
+# Microphone capture + audio playback (cpal/rodio). Without it only the
+# OS speech synthesizer is available.
+audio = ["dep:cpal", "dep:rodio"]
+# Embedded whisper.cpp for fully offline speech recognition (needs cmake + clang).
+local-whisper = ["dep:whisper-rs", "audio"]
+
+[dependencies]
+jarvis-core.workspace = true
+tokio.workspace = true
+reqwest.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+hound = "3.5"
+cpal = { version = "0.15", optional = true }
+rodio = { version = "0.20", default-features = false, features = ["wav"], optional = true }
+whisper-rs = { version = "0.14", optional = true }

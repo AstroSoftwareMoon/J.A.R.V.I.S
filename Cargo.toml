@@ -1,0 +1,36 @@
+[workspace]
+resolver = "2"
+members = ["crates/jarvis-core", "crates/jarvis-voice", "crates/jarvis-app"]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+authors = ["J.A.R.V.I.S. contributors"]
+repository = "https://github.com/AstroSoftwareMoon/J.A.R.V.I.S"
+rust-version = "1.87"
+
+[workspace.dependencies]
+jarvis-core = { path = "crates/jarvis-core" }
+jarvis-voice = { path = "crates/jarvis-voice", default-features = false }
+tokio = { version = "1", features = ["full"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "multipart"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+async-trait = "0.1"
+futures-util = "0.3"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+base64 = "0.22"
+chrono = { version = "0.4", features = ["serde"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true
+
+[profile.dev.package."*"]
+opt-level = 2

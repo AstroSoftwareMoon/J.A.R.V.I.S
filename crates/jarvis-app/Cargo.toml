@@ -1,0 +1,41 @@
+[package]
+name = "jarvis-app"
+description = "J.A.R.V.I.S. — advanced AI desktop assistant (HUD GUI, terminal chat and hands-free voice)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+default-run = "jarvis"
+publish = false
+
+[[bin]]
+name = "jarvis"
+path = "src/main.rs"
+
+# Windows: GUI-only launcher without a console window.
+[[bin]]
+name = "jarvis-hud"
+path = "src/bin/jarvis-hud.rs"
+required-features = ["gui"]
+
+[features]
+default = ["gui", "audio"]
+gui = ["dep:eframe", "dep:egui_extras"]
+audio = ["jarvis-voice/audio"]
+local-whisper = ["jarvis-voice/local-whisper"]
+
+[dependencies]
+jarvis-core.workspace = true
+jarvis-voice.workspace = true
+tokio.workspace = true
+anyhow.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+image.workspace = true
+clap = { version = "4.5", features = ["derive"] }
+rustyline = "15"
+owo-colors = "4"
+eframe = { version = "0.31", optional = true }
+egui_extras = { version = "0.31", optional = true, features = ["image"] }

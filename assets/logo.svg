@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 260" width="900" height="260">
+  <defs>
+    <radialGradient id="glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#e6fbff"/>
+      <stop offset="25%" stop-color="#00d4ff" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#00d4ff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#05101d"/>
+      <stop offset="100%" stop-color="#010309"/>
+    </linearGradient>
+    <linearGradient id="txt" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#e8fbff"/>
+      <stop offset="100%" stop-color="#00d4ff"/>
+    </linearGradient>
+  </defs>
+  <rect width="900" height="260" rx="22" fill="url(#bg)"/>
+  <g transform="translate(140 130)" fill="none" stroke="#00d4ff">
+    <circle r="110" fill="url(#glow)" stroke="none" opacity="0.35"/>
+    <circle r="92" stroke-width="2" opacity="0.8"/>
+    <circle r="98" stroke-width="1" opacity="0.35" stroke-dasharray="6 6"/>
+    <circle r="78" stroke-width="5" stroke-dasharray="120 44" opacity="0.95"/>
+    <g stroke-width="1.4" opacity="0.9">
+      <path d="M0-66 L0-48 M33-57 L24-41.6 M57-33 L41.6-24 M66 0 L48 0 M57 33 L41.6 24 M33 57 L24 41.6 M0 66 L0 48 M-33 57 L-24 41.6 M-57 33 L-41.6 24 M-66 0 L-48 0 M-57-33 L-41.6-24 M-33-57 L-24-41.6"/>
+    </g>
+    <circle r="66" stroke-width="1" opacity="0.6"/>
+    <circle r="46" stroke-width="2.5" opacity="0.8"/>
+    <polygon points="0,-38 33,19 -33,19" stroke-width="2.5"/>
+    <circle r="22" fill="url(#glow)" stroke="none"/>
+    <circle r="8" fill="#ffffff" stroke="none"/>
+  </g>
+  <text x="290" y="132" font-family="Orbitron, Rajdhani, Segoe UI, sans-serif" font-size="68" font-weight="700" letter-spacing="10" fill="url(#txt)">J.A.R.V.I.S.</text>
+  <text x="294" y="178" font-family="Orbitron, Rajdhani, Segoe UI, sans-serif" font-size="17" letter-spacing="5" fill="#6f98b4">JUST A RATHER VERY INTELLIGENT SYSTEM</text>
+  <line x1="294" y1="198" x2="840" y2="198" stroke="#00d4ff" stroke-opacity="0.35"/>
+  <text x="294" y="222" font-family="Rajdhani, Segoe UI, sans-serif" font-size="15" letter-spacing="1" fill="#9fdcf5">RUST · CLAUDE · OLLAMA · VOZ / VOICE · LINUX · WINDOWS · MACOS</text>
+</svg>
