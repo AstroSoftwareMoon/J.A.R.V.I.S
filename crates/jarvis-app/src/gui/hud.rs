@@ -1,444 +1,369 @@
-//! Procedural HUD graphics: arc reactor with bloom, gradients, particles,
-//! glass cards, gauges and sparklines. Everything is vector-drawn, so it stays
-//! crisp at any resolution.
+//! Procedural graphics: the Aurora core (a living particle sphere wrapped in
+//! ribbons of light), backdrop, vector icons and small widgets.
 
-use super::theme::{orbitron, Palette};
+use super::theme::{medium, strong, veil, Palette, INK};
 use eframe::egui::{
-    self, epaint::TextShape, pos2, vec2, Align2, Color32, CornerRadius, FontId, Mesh, Painter, Pos2, Rect, Response, RichText, Sense,
-    Shape, Stroke, Ui,
+    self, lerp, pos2, vec2, Align2, Color32, CornerRadius, Mesh, Painter, Pos2, Rect, Response, RichText, Sense, Shape, Stroke, Ui,
 };
 use std::f32::consts::TAU;
 
-pub fn polar(c: Pos2, r: f32, a: f32) -> Pos2 {
+pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let f = |x: u8, y: u8| lerp(x as f32..=y as f32, t) as u8;
+    Color32::from_rgba_premultiplied(f(a.r(), b.r()), f(a.g(), b.g()), f(a.b(), b.b()), f(a.a(), b.a()))
+}
+
+fn polar(c: Pos2, r: f32, a: f32) -> Pos2 {
     pos2(c.x + r * a.cos(), c.y + r * a.sin())
 }
 
-fn alpha(c: Color32, a: f32) -> Color32 {
-    c.gamma_multiply(a.clamp(0.0, 1.0))
-}
-
-/// Pseudo-random 0..1 from an integer (stable between frames).
-fn hash(i: u32) -> f32 {
-    let mut x = i.wrapping_mul(0x9E37_79B9) ^ 0x85EB_CA6B;
-    x ^= x >> 15;
-    x = x.wrapping_mul(0x2C1B_3C6D);
-    x ^= x >> 12;
-    (x % 10_000) as f32 / 10_000.0
-}
-
-// ---------------------------------------------------------------- primitives
-
 pub fn arc(p: &Painter, c: Pos2, r: f32, a0: f32, a1: f32, stroke: Stroke) {
-    let n = (((a1 - a0).abs() * r) / 3.0).clamp(6.0, 240.0) as usize;
-    let pts: Vec<Pos2> = (0..=n).map(|i| polar(c, r, a0 + (a1 - a0) * i as f32 / n as f32)).collect();
-    p.add(Shape::line(pts, stroke));
+    let n = (((a1 - a0).abs() * r) / 2.5).clamp(6.0, 200.0) as usize;
+    p.add(Shape::line((0..=n).map(|i| polar(c, r, a0 + (a1 - a0) * i as f32 / n as f32)).collect(), stroke));
 }
 
-/// Arc drawn three times: wide faint halo, mid glow and a crisp core line.
-pub fn glow_arc(p: &Painter, c: Pos2, r: f32, a0: f32, a1: f32, width: f32, color: Color32) {
-    arc(p, c, r, a0, a1, Stroke::new(width * 4.0, alpha(color, 0.10)));
-    arc(p, c, r, a0, a1, Stroke::new(width * 2.0, alpha(color, 0.22)));
-    arc(p, c, r, a0, a1, Stroke::new(width, color));
-}
-
-/// Annulus whose colour fades from `inner` (at r0) to `outer` (at r1).
-pub fn ring_gradient(p: &Painter, c: Pos2, r0: f32, r1: f32, inner: Color32, outer: Color32) {
-    let n = ((r1.max(r0) * 0.6) as usize).clamp(32, 160);
+/// Soft radial light with a smooth (bell-shaped) falloff.
+pub fn glow(p: &Painter, c: Pos2, r: f32, color: Color32) {
+    const RINGS: u32 = 12;
+    const N: u32 = 48;
     let mut m = Mesh::default();
-    for i in 0..=n {
-        let a = i as f32 / n as f32 * TAU;
-        m.colored_vertex(polar(c, r0, a), inner);
-        m.colored_vertex(polar(c, r1, a), outer);
-    }
-    for i in 0..n as u32 {
-        let k = i * 2;
-        m.add_triangle(k, k + 1, k + 2);
-        m.add_triangle(k + 1, k + 3, k + 2);
-    }
-    p.add(Shape::mesh(m));
-}
-
-/// Soft radial glow: `color` at the centre fading to transparent at `r`.
-pub fn bloom(p: &Painter, c: Pos2, r: f32, color: Color32) {
-    // Two-stage falloff looks closer to real light than a linear ramp.
-    ring_gradient(p, c, 0.0, r * 0.35, color, alpha(color, 0.45));
-    ring_gradient(p, c, r * 0.35, r, alpha(color, 0.45), Color32::TRANSPARENT);
-}
-
-/// Sector of an annulus with a fading tail (radar sweep).
-fn sweep(p: &Painter, c: Pos2, r0: f32, r1: f32, head: f32, length: f32, color: Color32) {
-    let n = 48;
-    let mut m = Mesh::default();
-    for i in 0..=n {
-        let f = i as f32 / n as f32; // 0 = tail, 1 = head
-        let a = head - length * (1.0 - f);
-        let col = alpha(color, f * f);
-        m.colored_vertex(polar(c, r0, a), col);
-        m.colored_vertex(polar(c, r1, a), col);
-    }
-    for i in 0..n as u32 {
-        let k = i * 2;
-        m.add_triangle(k, k + 1, k + 2);
-        m.add_triangle(k + 1, k + 3, k + 2);
-    }
-    p.add(Shape::mesh(m));
-}
-
-pub fn vgradient(p: &Painter, rect: Rect, top: Color32, bottom: Color32) {
-    let mut m = Mesh::default();
-    m.colored_vertex(rect.left_top(), top);
-    m.colored_vertex(rect.right_top(), top);
-    m.colored_vertex(rect.left_bottom(), bottom);
-    m.colored_vertex(rect.right_bottom(), bottom);
-    m.add_triangle(0, 1, 2);
-    m.add_triangle(1, 3, 2);
-    p.add(Shape::mesh(m));
-}
-
-/// Horizontal line that fades out at both ends.
-pub fn hline_fade(p: &Painter, x0: f32, x1: f32, y: f32, thickness: f32, color: Color32) {
-    let mid = (x0 + x1) / 2.0;
-    let mut m = Mesh::default();
-    let h = thickness / 2.0;
-    for (x, col) in [(x0, Color32::TRANSPARENT), (mid, color), (x1, Color32::TRANSPARENT)] {
-        m.colored_vertex(pos2(x, y - h), col);
-        m.colored_vertex(pos2(x, y + h), col);
-    }
-    for k in [0u32, 2] {
-        m.add_triangle(k, k + 1, k + 2);
-        m.add_triangle(k + 1, k + 3, k + 2);
-    }
-    p.add(Shape::mesh(m));
-}
-
-/// Text laid out along a circle, centred on angle `mid`.
-pub fn arc_text(p: &Painter, c: Pos2, r: f32, mid: f32, text: &str, font: FontId, color: Color32) {
-    let glyphs: Vec<_> = text.chars().map(|ch| p.layout_no_wrap(ch.to_string(), font.clone(), color)).collect();
-    let total: f32 = glyphs.iter().map(|g| g.size().x + 1.5).sum();
-    let mut a = mid - total / r / 2.0;
-    for g in glyphs {
-        let w = g.size().x + 1.5;
-        let ac = a + w / 2.0 / r;
-        let rot = ac + TAU / 4.0;
-        let half = vec2(g.size().x / 2.0, g.size().y / 2.0);
-        let (s, co) = rot.sin_cos();
-        let offset = vec2(half.x * co - half.y * s, half.x * s + half.y * co);
-        let pos = polar(c, r, ac) - offset;
-        p.add(Shape::Text(TextShape::new(pos, g, color).with_angle(rot)));
-        a += w / r;
-    }
-}
-
-// ---------------------------------------------------------------- scenery
-
-/// Full-window backdrop: deep gradient, glow, hex lattice, drifting particles, vignette.
-pub fn backdrop(p: &Painter, rect: Rect, pal: &Palette, t: f32, focus: Pos2) {
-    vgradient(p, rect, Color32::from_rgb(5, 13, 25), Color32::from_rgb(1, 3, 8));
-    bloom(p, focus, rect.width().max(rect.height()) * 0.55, alpha(pal.accent, 0.10));
-
-    // Hexagon lattice, very faint.
-    let s = 34.0;
-    let h = s * 3f32.sqrt() / 2.0;
-    let col = alpha(pal.accent, 0.035);
-    let mut row = 0;
-    let mut y = rect.top();
-    while y < rect.bottom() + h {
-        let off = if row % 2 == 0 { 0.0 } else { s * 1.5 };
-        let mut x = rect.left() - s + off;
-        while x < rect.right() + s {
-            let pts: Vec<Pos2> = (0..6).map(|k| polar(pos2(x, y), s * 0.5, k as f32 * TAU / 6.0)).collect();
-            p.add(Shape::closed_line(pts, Stroke::new(0.6_f32, col)));
-            x += s * 3.0;
+    m.colored_vertex(c, color);
+    for k in 1..=RINGS {
+        let x = k as f32 / RINGS as f32;
+        let col = color.gamma_multiply((1.0 - x * x).powi(2));
+        for i in 0..N {
+            m.colored_vertex(polar(c, r * x, i as f32 / N as f32 * TAU), col);
         }
-        y += h / 2.0;
-        row += 1;
     }
-
-    // Particles drifting upwards.
-    for i in 0..90u32 {
-        let speed = 6.0 + hash(i * 7 + 1) * 18.0;
-        let x = rect.left() + hash(i * 13 + 3) * rect.width() + (t * 0.3 + i as f32).sin() * 6.0;
-        let y = rect.bottom() - ((hash(i * 31 + 5) * rect.height() + t * speed) % rect.height());
-        let tw = 0.35 + 0.65 * (0.5 + 0.5 * (t * (0.6 + hash(i) * 1.6) + i as f32).sin());
-        let size = 0.6 + hash(i * 17 + 11) * 1.6;
-        p.circle_filled(pos2(x, y), size, alpha(pal.accent, 0.35 * tw));
+    for i in 0..N {
+        let j = (i + 1) % N;
+        m.add_triangle(0, 1 + i, 1 + j);
+        for k in 0..RINGS - 1 {
+            let (a, b) = (1 + k * N, 1 + (k + 1) * N);
+            m.add_triangle(a + i, b + i, b + j);
+            m.add_triangle(a + i, b + j, a + j);
+        }
     }
-
-    // Vignette.
-    let c = rect.center();
-    let d = rect.size().length() / 2.0;
-    ring_gradient(p, c, d * 0.55, d * 1.05, Color32::TRANSPARENT, Color32::from_black_alpha(200));
+    p.add(Shape::mesh(m));
 }
 
-/// The arc reactor. `energy` 0..1 drives glow and pulse, `spin` rotation speed.
-#[allow(clippy::too_many_arguments)]
-pub fn reactor(p: &Painter, c: Pos2, r: f32, t: f32, color: Color32, energy: f32, spin: f32, caption: Option<&str>) {
-    let e = energy.clamp(0.0, 1.0);
-    let ts = t * spin;
-    let white = Color32::from_rgb(225, 250, 255);
+// ------------------------------------------------------------ Aurora core
 
-    // Bloom.
-    bloom(p, c, r * 2.1, alpha(color, 0.16 + 0.14 * e));
-    bloom(p, c, r * 1.05, alpha(color, 0.10 + 0.12 * e));
+/// Smoothly animated state of the core. Everything eases towards its target,
+/// so changing mood never makes it jump.
+#[derive(Clone, Copy)]
+pub struct Aurora {
+    pub colors: [Color32; 3],
+    pub energy: f32,
+    angle: f32,
+    flow: f32,
+}
 
-    // Orbiting caption.
-    if let Some(text) = caption {
-        arc_text(p, c, r * 1.22, -TAU / 4.0 + ts * 0.05, text, orbitron((r * 0.075).clamp(8.0, 13.0)), alpha(color, 0.75));
-        arc(p, c, r * 1.30, 0.0, TAU, Stroke::new(0.6_f32, alpha(color, 0.25)));
+impl Aurora {
+    pub fn new(colors: [Color32; 3]) -> Self {
+        Self { colors, energy: 0.2, angle: 0.0, flow: 0.0 }
     }
 
-    // Outer dashed ring (slow) and frame rings.
-    for i in 0..48 {
-        let a0 = i as f32 / 48.0 * TAU - ts * 0.04;
-        arc(p, c, r * 1.12, a0, a0 + TAU / 48.0 * 0.55, Stroke::new(1.2_f32, alpha(color, 0.35)));
-    }
-    p.circle_stroke(c, r, Stroke::new(1.4_f32, alpha(color, 0.75)));
-    p.circle_stroke(c, r * 1.035, Stroke::new(0.7_f32, alpha(color, 0.35)));
-
-    // Orbiting satellites.
-    for k in 0..3 {
-        let a = ts * (0.5 + 0.15 * k as f32) + k as f32 * TAU / 3.0;
-        let pt = polar(c, r * 1.12, a);
-        bloom(p, pt, r * 0.06, alpha(color, 0.9));
-        p.circle_filled(pt, (r * 0.012).max(1.5), white);
-    }
-
-    // Tick ring.
-    for i in 0..120 {
-        let a = i as f32 / 120.0 * TAU + ts * 0.06;
-        let long = i % 10 == 0;
-        let r0 = r * 0.955;
-        let r1 = r0 - if long { r * 0.065 } else { r * 0.028 };
-        p.line_segment(
-            [polar(c, r0, a), polar(c, r1, a)],
-            Stroke::new(if long { 1.6_f32 } else { 0.8 }, alpha(color, if long { 0.95 } else { 0.4 })),
-        );
+    pub fn step(&mut self, dt: f32, colors: [Color32; 3], energy: f32, speed: f32) {
+        let k = 1.0 - (-dt * 5.0).exp();
+        for (c, target) in self.colors.iter_mut().zip(colors) {
+            // At least one unit per channel, otherwise rounding stalls the fade.
+            let near = |a: u8, b: u8| {
+                let d = (b as f32 - a as f32) * k;
+                let d = if d.abs() < 1.0 { (b as f32 - a as f32).clamp(-1.0, 1.0) } else { d };
+                (a as f32 + d).round() as u8
+            };
+            *c = Color32::from_rgb(near(c.r(), target.r()), near(c.g(), target.g()), near(c.b(), target.b()));
+        }
+        self.energy += (energy - self.energy) * (1.0 - (-dt * 7.0).exp());
+        self.angle += dt * speed * 0.35;
+        self.flow += dt * (0.5 + speed * 0.7);
     }
 
-    // Radar sweep.
-    sweep(p, c, r * 0.47, r * 0.86, ts * 1.4, 1.1, alpha(color, 0.30 + 0.25 * e));
-
-    // Three glowing arcs.
-    for k in 0..3 {
-        let a0 = ts * 0.7 + k as f32 * TAU / 3.0;
-        glow_arc(p, c, r * 0.84, a0, a0 + TAU / 3.0 * 0.62, (r * 0.018).max(1.8), alpha(color, 0.95));
-        arc(p, c, r * 0.795, -a0 * 1.3, -a0 * 1.3 + 0.42, Stroke::new(1.5_f32, alpha(color, 0.6)));
+    fn color(&self, x: f32) -> Color32 {
+        let x = x.clamp(0.0, 1.0) * 2.0;
+        if x < 1.0 {
+            mix(self.colors[0], self.colors[1], x)
+        } else {
+            mix(self.colors[1], self.colors[2], x - 1.0)
+        }
     }
 
-    // Coil blocks (counter-rotating) with a lit inner edge.
-    let segs = 10;
-    for i in 0..segs {
-        let a0 = i as f32 / segs as f32 * TAU - ts * 0.3;
-        let a1 = a0 + TAU / segs as f32 * 0.74;
-        let (r0, r1) = (r * 0.53, r * 0.72);
-        let pulse = 0.5 + 0.5 * (t * 3.2 + i as f32 * 0.7).sin();
-        let lit = alpha(color, 0.35 + 0.35 * e * pulse);
-        let dark = alpha(color, 0.06);
+    /// Paint the core. `form` 0..1 gathers the particles into the sphere.
+    pub fn paint(&self, p: &Painter, c: Pos2, r: f32, form: f32) {
+        let (t, e) = (self.flow, self.energy.clamp(0.0, 1.3));
+        let big = r > 40.0;
+        let ease = form * form * (3.0 - 2.0 * form);
+        glow(p, c, r * 2.3, self.colors[1].gamma_multiply((0.17 + 0.12 * e) * ease));
+        glow(p, c + vec2(-r * 0.35, r * 0.25), r * 1.5, self.colors[0].gamma_multiply((0.20 + 0.14 * e) * ease));
+        glow(p, c + vec2(r * 0.4, -r * 0.3), r * 1.3, self.colors[2].gamma_multiply((0.20 + 0.14 * e) * ease));
+
+        let (sa, ca) = self.angle.sin_cos();
+        let (st, ct) = 0.42f32.sin_cos();
+        // Rotate, tilt and project a unit-sphere point. Returns position and depth 0..1.
+        let project = |x: f32, y: f32, z: f32| {
+            let (x, z) = (x * ca + z * sa, z * ca - x * sa);
+            let (y, z) = (y * ct - z * st, y * st + z * ct);
+            let k = 1.0 / (1.0 - z * 0.22);
+            (pos2(c.x + x * k * r, c.y + y * k * r), ((z + 1.25) / 2.5).clamp(0.0, 1.0))
+        };
+
+        let ribbon = |front: bool| {
+            for k in 0..if big { 4 } else { 2 } {
+                let kf = k as f32;
+                let (sk, ck) = (0.5 + kf * 0.78 + (t * 0.13 + kf).sin() * 0.25).sin_cos();
+                let n = if big { 150u32 } else { 48 };
+                let mut m = Mesh::default();
+                for i in 0..=n {
+                    let a = i as f32 / n as f32 * TAU;
+                    let wave = (a * 3.0 + t * 1.3 + kf * 2.0).sin() * (0.05 + 0.13 * e) + (a * 5.0 - t * 0.9).sin() * 0.03;
+                    let rad = 1.16 + kf * 0.045 + wave;
+                    let half = (0.022 + 0.062 * (0.5 + 0.5 * (a * 2.0 - t * 0.8 + kf).sin())) * (1.0 + e);
+                    let light = 0.25 + 0.75 * (0.5 + 0.5 * (a + t * 0.5 + kf * 1.7).sin());
+                    let mut visible = 0.0;
+                    for (side, fade) in [(half, 0.0), (-half * 0.2, 1.0)] {
+                        let (x, y) = ((rad + side) * a.cos(), (rad + side) * a.sin());
+                        let (pt, depth) = project(x, y * ck, y * sk);
+                        if fade == 0.0 {
+                            visible = if front == (depth > 0.5) { 0.12 + 0.75 * depth } else { 0.0 };
+                        }
+                        let col = self.color(0.5 + 0.5 * (a + kf + t * 0.2).sin());
+                        m.colored_vertex(pt, col.gamma_multiply(visible * light * fade * ease));
+                    }
+                }
+                for i in 0..n {
+                    let q = i * 2;
+                    m.add_triangle(q, q + 1, q + 2);
+                    m.add_triangle(q + 1, q + 3, q + 2);
+                }
+                p.add(Shape::mesh(m));
+            }
+        };
+
+        ribbon(false);
+        let n = if big { 1700 } else { 170 };
+        let dot = if big { (r / 130.0).clamp(0.75, 1.5) } else { 0.62 };
         let mut m = Mesh::default();
-        m.colored_vertex(polar(c, r0, a0), lit);
-        m.colored_vertex(polar(c, r1, a0 - 0.015), dark);
-        m.colored_vertex(polar(c, r1, a1 + 0.015), dark);
-        m.colored_vertex(polar(c, r0, a1), lit);
-        m.add_triangle(0, 1, 2);
-        m.add_triangle(0, 2, 3);
+        for i in 0..n {
+            let f = i as f32 + 0.5;
+            let y = 1.0 - 2.0 * f / n as f32;
+            let ring = (1.0 - y * y).sqrt();
+            let (s, co) = (f * 2.399_963).sin_cos();
+            let (x, z) = (ring * co, ring * s);
+            let wave = ((x * 2.6 + t * 0.9).sin() + (y * 3.1 - t * 1.1 + 1.3).sin() + (z * 2.8 + t * 0.7 + x * 1.7).sin()) / 3.0;
+            let scatter = 1.0 + (1.0 - ease) * (0.6 + 2.2 * (f * 0.754_877).fract());
+            let d = (0.94 + wave * (0.05 + 0.20 * e)) * scatter;
+            let (pt, depth) = project(x * d, y * d, z * d);
+            let col = self.color(0.5 - y * 0.42 + wave * 0.35);
+            let col = mix(col, Color32::WHITE, (depth - 0.72).max(0.0) * (0.8 + wave));
+            let a = (0.16 + 1.05 * depth.powf(1.7)) * (0.75 + 0.25 * wave) * ease.max(form * 0.8);
+            let size = (0.75 + 2.0 * depth * depth) * dot;
+            let base = m.vertices.len() as u32;
+            m.colored_vertex(pt, col.gamma_multiply(a.clamp(0.0, 1.0)));
+            for k in 0..6 {
+                m.colored_vertex(polar(pt, size * 1.5, k as f32 * TAU / 6.0), Color32::TRANSPARENT);
+            }
+            for k in 0..6 {
+                m.add_triangle(base, base + 1 + k, base + 1 + (k + 1) % 6);
+            }
+        }
         p.add(Shape::mesh(m));
-        let outline = vec![polar(c, r0, a0), polar(c, r1, a0 - 0.015), polar(c, r1, a1 + 0.015), polar(c, r0, a1)];
-        p.add(Shape::closed_line(outline, Stroke::new(1.0_f32, alpha(color, 0.8))));
-    }
-
-    // Inner ring glow.
-    ring_gradient(p, c, r * 0.40, r * 0.47, alpha(color, 0.05), alpha(color, 0.5));
-    for i in 0..30 {
-        let a0 = i as f32 / 30.0 * TAU + ts * 1.1;
-        arc(p, c, r * 0.455, a0, a0 + TAU / 30.0 * 0.45, Stroke::new(1.6_f32, alpha(white, 0.55)));
-    }
-
-    // Triangle.
-    let tri: Vec<Pos2> = (0..3).map(|i| polar(c, r * 0.38, -TAU / 4.0 + i as f32 * TAU / 3.0 + ts * 0.12)).collect();
-    p.add(Shape::closed_line(tri.clone(), Stroke::new(5.0_f32, alpha(color, 0.18))));
-    p.add(Shape::closed_line(tri, Stroke::new(1.8_f32, alpha(color, 0.9))));
-
-    // Core.
-    let core = r * 0.2 * (1.0 + 0.10 * e * (t * 6.0).sin());
-    bloom(p, c, core * 2.6, alpha(color, 0.85));
-    bloom(p, c, core * 1.3, alpha(white, 0.9));
-    p.circle_stroke(c, core * 1.15, Stroke::new(1.5_f32, alpha(white, 0.7)));
-    p.circle_filled(c, core * 0.45, white);
-}
-
-/// HUD callout line from the reactor to a label.
-pub fn callout(p: &Painter, from: Pos2, elbow: Pos2, to: Pos2, color: Color32) {
-    p.line_segment([from, elbow], Stroke::new(1.0_f32, alpha(color, 0.55)));
-    p.line_segment([elbow, to], Stroke::new(1.0_f32, alpha(color, 0.55)));
-    p.circle_filled(from, 2.5, color);
-    p.circle_stroke(from, 5.0, Stroke::new(0.8_f32, alpha(color, 0.5)));
-}
-
-/// Audio level ring drawn around the reactor while listening/speaking.
-pub fn level_ring(p: &Painter, c: Pos2, r: f32, t: f32, level: f32, color: Color32) {
-    let n = 96;
-    for i in 0..n {
-        let a = i as f32 / n as f32 * TAU;
-        let wobble = ((t * 7.0 + i as f32 * 0.45).sin() * 0.5 + 0.5) * ((t * 3.1 + i as f32 * 0.13).sin() * 0.5 + 0.5);
-        let len = r * 0.02 + r * 0.22 * level * wobble;
-        p.line_segment([polar(c, r * 1.05, a), polar(c, r * 1.05 + len, a)], Stroke::new(2.0_f32, alpha(color, 0.3 + 0.6 * level)));
+        ribbon(true);
     }
 }
 
-// ---------------------------------------------------------------- widgets
+/// Calm backdrop: deep ink with two slow aurora lights.
+pub fn backdrop(p: &Painter, rect: Rect, colors: &[Color32; 3], t: f32) {
+    p.rect_filled(rect, 0.0, INK);
+    let w = rect.width();
+    let drift = |k: f32| (t * 0.07 + k).sin();
+    glow(p, pos2(rect.left() + w * (0.12 + 0.05 * drift(0.0)), rect.top() - 40.0), w * 0.42, colors[0].gamma_multiply(0.10));
+    glow(p, pos2(rect.right() - w * (0.10 + 0.05 * drift(2.0)), rect.top() + 20.0), w * 0.38, colors[2].gamma_multiply(0.11));
+    glow(p, pos2(rect.center().x + w * 0.08 * drift(4.0), rect.bottom() + 120.0), w * 0.45, colors[1].gamma_multiply(0.07));
+}
 
-/// Glass card with a title, soft shadow and a highlighted top edge.
+// ------------------------------------------------------------ vector icons
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Icon {
+    Mic,
+    Waves,
+    Camera,
+    Gear,
+    Plus,
+    Speaker,
+    Muted,
+    Send,
+    Stop,
+    Panels,
+    Close,
+    Check,
+    Shield,
+    Play,
+    Bolt,
+}
+
+/// Line icons drawn on a 24-unit grid.
+pub fn icon(p: &Painter, kind: Icon, c: Pos2, size: f32, color: Color32) {
+    let u = size / 24.0;
+    let at = |x: f32, y: f32| pos2(c.x + (x - 12.0) * u, c.y + (y - 12.0) * u);
+    let s = Stroke::new((1.7 * u).max(1.2), color);
+    let line = |pts: &[(f32, f32)]| {
+        p.add(Shape::line(pts.iter().map(|&(x, y)| at(x, y)).collect(), s));
+    };
+    let boxed = |x0: f32, y0: f32, x1: f32, y1: f32, r: f32| {
+        p.rect_stroke(Rect::from_min_max(at(x0, y0), at(x1, y1)), r * u, s, egui::StrokeKind::Middle);
+    };
+    match kind {
+        Icon::Mic => {
+            boxed(9.0, 3.0, 15.0, 14.0, 3.0);
+            arc(p, at(12.0, 11.0), 6.5 * u, 0.1, TAU / 2.0 - 0.1, s);
+            line(&[(12.0, 17.5), (12.0, 21.0)]);
+        }
+        Icon::Waves => {
+            for (x, h) in [(4.0, 2.5), (8.0, 6.0), (12.0, 9.0), (16.0, 5.0), (20.0, 2.0)] {
+                line(&[(x, 12.0 - h), (x, 12.0 + h)]);
+            }
+        }
+        Icon::Camera => {
+            boxed(3.0, 7.0, 21.0, 19.5, 3.0);
+            p.circle_stroke(at(12.0, 13.2), 3.6 * u, s);
+            line(&[(8.5, 7.0), (10.0, 4.5), (14.0, 4.5), (15.5, 7.0)]);
+        }
+        Icon::Gear => {
+            // Two sliders: "adjust".
+            line(&[(4.0, 8.0), (12.0, 8.0)]);
+            line(&[(18.0, 8.0), (20.0, 8.0)]);
+            p.circle_stroke(at(15.0, 8.0), 2.7 * u, s);
+            line(&[(4.0, 16.0), (6.0, 16.0)]);
+            line(&[(12.0, 16.0), (20.0, 16.0)]);
+            p.circle_stroke(at(9.0, 16.0), 2.7 * u, s);
+        }
+        Icon::Plus => {
+            line(&[(12.0, 5.0), (12.0, 19.0)]);
+            line(&[(5.0, 12.0), (19.0, 12.0)]);
+        }
+        Icon::Speaker | Icon::Muted => {
+            line(&[(11.0, 5.0), (7.0, 9.0), (3.5, 9.0), (3.5, 15.0), (7.0, 15.0), (11.0, 19.0), (11.0, 5.0)]);
+            if kind == Icon::Speaker {
+                arc(p, at(12.0, 12.0), 4.0 * u, -0.8, 0.8, s);
+                arc(p, at(12.0, 12.0), 7.8 * u, -0.8, 0.8, s);
+            } else {
+                line(&[(15.0, 9.5), (20.0, 14.5)]);
+                line(&[(20.0, 9.5), (15.0, 14.5)]);
+            }
+        }
+        Icon::Send => {
+            line(&[(12.0, 19.0), (12.0, 5.5)]);
+            line(&[(6.0, 11.0), (12.0, 5.0), (18.0, 11.0)]);
+        }
+        Icon::Stop => {
+            p.rect_filled(Rect::from_min_max(at(7.0, 7.0), at(17.0, 17.0)), 2.5 * u, color);
+        }
+        Icon::Panels => {
+            boxed(3.5, 5.0, 20.5, 19.0, 3.0);
+            line(&[(9.0, 5.0), (9.0, 19.0)]);
+        }
+        Icon::Close => {
+            line(&[(7.0, 7.0), (17.0, 17.0)]);
+            line(&[(17.0, 7.0), (7.0, 17.0)]);
+        }
+        Icon::Check => line(&[(5.5, 12.5), (10.0, 17.0), (18.5, 7.5)]),
+        Icon::Shield => {
+            line(&[(12.0, 3.5), (19.0, 6.0), (19.0, 12.0), (16.5, 17.0), (12.0, 20.5), (7.5, 17.0), (5.0, 12.0), (5.0, 6.0), (12.0, 3.5)]);
+            line(&[(9.0, 12.0), (11.3, 14.3), (15.2, 9.8)]);
+        }
+        Icon::Play => {
+            p.add(Shape::convex_polygon(vec![at(8.5, 6.0), at(18.0, 12.0), at(8.5, 18.0)], color, Stroke::NONE));
+        }
+        Icon::Bolt => line(&[(13.0, 3.5), (6.0, 13.5), (12.0, 13.5), (11.0, 20.5), (18.0, 10.5), (12.0, 10.5), (13.0, 3.5)]),
+    }
+}
+
+// ------------------------------------------------------------ widgets
+
+/// Quiet glass card with an optional title.
 pub fn card<R>(ui: &mut Ui, pal: &Palette, title: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
     // Fix the width up-front so wide content can never stretch the card.
-    let content_w = (ui.available_width() - 30.0).max(60.0);
-    let inner = egui::Frame::new()
-        .fill(Color32::from_rgba_premultiplied(7, 18, 31, 205))
-        .stroke(Stroke::new(1.0_f32, alpha(pal.accent, 0.20)))
-        .corner_radius(CornerRadius::same(14))
-        .inner_margin(egui::Margin { left: 14, right: 14, top: 12, bottom: 14 })
-        .shadow(egui::epaint::Shadow { offset: [0, 6], blur: 26, spread: 0, color: Color32::from_black_alpha(140) })
+    let content_w = (ui.available_width() - 34.0).max(60.0);
+    let r = egui::Frame::new()
+        .fill(veil(0.035))
+        .stroke(Stroke::new(1.0_f32, veil(0.06)))
+        .corner_radius(CornerRadius::same(18))
+        .inner_margin(egui::Margin { left: 16, right: 16, top: 14, bottom: 16 })
         .show(ui, |ui| {
             ui.set_width(content_w);
             if !title.is_empty() {
-                ui.horizontal(|ui| {
-                    let (dot, _) = ui.allocate_exact_size(vec2(8.0, 14.0), Sense::hover());
-                    bloom(ui.painter(), dot.center(), 9.0, alpha(pal.accent, 0.6));
-                    ui.painter().circle_filled(dot.center(), 3.0, pal.accent);
-                    ui.label(RichText::new(title).font(orbitron(10.5)).color(pal.accent).extra_letter_spacing(2.0));
-                });
-                ui.add_space(6.0);
+                ui.label(RichText::new(title).font(strong(13.0)).color(pal.white));
+                ui.add_space(4.0);
             }
             add(ui)
-        });
-    let r = inner.response.rect;
-    hline_fade(ui.painter(), r.left() + 18.0, r.right() - 18.0, r.top() + 0.5, 1.5, alpha(pal.accent, 0.8));
-    ui.add_space(12.0);
-    inner.inner
+        })
+        .inner;
+    ui.add_space(4.0);
+    r
 }
 
-/// Circular gauge 0..1 with glowing value arc.
-pub fn gauge(ui: &mut Ui, pal: &Palette, size: f32, frac: f32, label: &str, value: &str) {
-    let (rect, _) = ui.allocate_exact_size(vec2(size, size + 16.0), Sense::hover());
-    let p = ui.painter_at(rect.expand(8.0));
+/// Thin ring gauge with the value in the middle.
+pub fn gauge(ui: &mut Ui, pal: &Palette, size: f32, frac: f32, label: &str, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(size, size + 20.0), Sense::hover());
+    let p = ui.painter_at(rect.expand(6.0));
     let c = pos2(rect.center().x, rect.top() + size / 2.0);
-    let r = size * 0.40;
-    let start = TAU * 0.375;
-    let sweep_a = TAU * 0.75;
-    let frac = frac.clamp(0.0, 1.0);
-    let col = if frac > 0.9 {
-        pal.red
-    } else if frac > 0.75 {
-        pal.amber
-    } else {
-        pal.accent
-    };
-    bloom(&p, c, r * 1.1, alpha(col, 0.10));
-    arc(&p, c, r, start, start + sweep_a, Stroke::new(4.0_f32, alpha(pal.accent, 0.10)));
-    if frac > 0.002 {
-        glow_arc(&p, c, r, start, start + sweep_a * frac, 3.5, col);
-        let end = polar(c, r, start + sweep_a * frac);
-        bloom(&p, end, 9.0, alpha(col, 0.8));
-        p.circle_filled(end, 2.6, Color32::WHITE);
+    let r = size * 0.41;
+    let frac = ui.ctx().animate_value_with_time(ui.id().with(("gauge", label)), frac.clamp(0.0, 1.0), 0.8);
+    let col = if frac > 0.9 { pal.red } else { color };
+    p.circle_stroke(c, r, Stroke::new(4.0_f32, veil(0.07)));
+    if frac > 0.003 {
+        let end = -TAU / 4.0 + TAU * frac;
+        arc(&p, c, r, -TAU / 4.0, end, Stroke::new(4.0_f32, col));
+        p.circle_filled(polar(c, r, -TAU / 4.0), 2.0, col);
+        p.circle_filled(polar(c, r, end), 2.0, col);
     }
-    for i in 0..=20 {
-        let a = start + sweep_a * i as f32 / 20.0;
-        let long = i % 5 == 0;
-        p.line_segment(
-            [polar(c, r * 0.72, a), polar(c, r * if long { 0.82 } else { 0.78 }, a)],
-            Stroke::new(1.0_f32, alpha(pal.accent, if long { 0.6 } else { 0.25 })),
-        );
-    }
-    p.text(c, Align2::CENTER_CENTER, value, orbitron(size * 0.17), pal.white);
-    p.text(pos2(c.x, rect.bottom() - 6.0), Align2::CENTER_CENTER, label, orbitron(9.0), pal.text_dim);
+    p.text(c, Align2::CENTER_CENTER, format!("{:.0}%", frac * 100.0), strong(size * 0.19), pal.white);
+    p.text(pos2(c.x, rect.bottom() - 7.0), Align2::CENTER_CENTER, label, medium(11.5), pal.text_dim);
 }
 
-pub fn sparkline(ui: &mut Ui, pal: &Palette, data: &[f32], height: f32, max: f32) {
-    let w = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(vec2(w, height), Sense::hover());
-    let p = ui.painter_at(rect.expand(4.0));
-    for i in 1..4 {
-        let y = rect.top() + rect.height() * i as f32 / 4.0;
-        hline_fade(&p, rect.left(), rect.right(), y, 0.6, alpha(pal.accent, 0.12));
-    }
+pub fn sparkline(ui: &mut Ui, color: Color32, data: &[f32], height: f32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     if data.len() < 2 {
         return;
     }
-    let n = data.len();
+    let p = ui.painter_at(rect.expand(4.0));
+    // Scale to the visible peak so a quiet machine still shows a living line.
+    let max = data.iter().fold(20f32, |m, v| m.max(*v)) * 1.15;
+    let n = data.len() - 1;
     let pts: Vec<Pos2> = data
         .iter()
         .enumerate()
-        .map(|(i, v)| {
-            pos2(
-                rect.left() + rect.width() * i as f32 / (n - 1) as f32,
-                rect.bottom() - (v / max).clamp(0.0, 1.0) * (rect.height() - 4.0) - 2.0,
-            )
-        })
+        .map(|(i, v)| pos2(rect.left() + rect.width() * i as f32 / n as f32, rect.bottom() - (v / max).clamp(0.0, 1.0) * rect.height()))
         .collect();
     let mut m = Mesh::default();
     for pt in &pts {
-        m.colored_vertex(*pt, alpha(pal.accent, 0.35));
+        m.colored_vertex(*pt, color.gamma_multiply(0.26));
         m.colored_vertex(pos2(pt.x, rect.bottom()), Color32::TRANSPARENT);
     }
-    for i in 0..(n as u32 - 1) {
+    for i in 0..n as u32 {
         let k = i * 2;
         m.add_triangle(k, k + 1, k + 2);
         m.add_triangle(k + 1, k + 3, k + 2);
     }
     p.add(Shape::mesh(m));
-    p.add(Shape::line(pts.clone(), Stroke::new(4.0_f32, alpha(pal.accent, 0.15))));
-    p.add(Shape::line(pts.clone(), Stroke::new(1.6_f32, pal.accent)));
-    if let Some(last) = pts.last() {
-        bloom(&p, *last, 8.0, alpha(pal.accent, 0.9));
-        p.circle_filled(*last, 2.2, Color32::WHITE);
-    }
+    let last = pts[n];
+    p.add(Shape::line(pts, Stroke::new(1.8_f32, color)));
+    p.circle_filled(last, 3.0, color);
 }
 
-/// Rounded bar meter.
-pub fn bar(ui: &mut Ui, pal: &Palette, frac: f32, height: f32) {
-    let w = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(vec2(w, height), Sense::hover());
-    let p = ui.painter_at(rect.expand(3.0));
-    p.rect_filled(rect, height / 2.0, alpha(pal.accent, 0.08));
-    let frac = frac.clamp(0.0, 1.0);
-    if frac <= 0.0 {
-        return;
-    }
-    let col = if frac > 0.9 {
-        pal.red
-    } else if frac > 0.75 {
-        pal.amber
-    } else {
-        pal.accent
-    };
-    let mut fill = rect;
-    fill.set_width((rect.width() * frac).max(height));
-    p.rect_filled(fill.expand(1.5), height, alpha(col, 0.15));
-    p.rect_filled(fill, height / 2.0, alpha(col, 0.85));
-}
-
-/// Round icon button (ghost style); `active` lights it up and pulses.
-#[allow(clippy::too_many_arguments)]
-pub fn round_button(ui: &mut Ui, pal: &Palette, icon: &str, size: f32, active: bool, color: Color32, t: f32) -> Response {
+/// Borderless round icon button; `active` tints it.
+pub fn icon_button(ui: &mut Ui, pal: &Palette, kind: Icon, size: f32, active: bool, color: Color32, tip: &str) -> Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(size, size), Sense::click());
-    let p = ui.painter_at(rect.expand(12.0));
-    let c = rect.center();
-    let r = size / 2.0;
-    let hover = resp.hovered();
+    let hover = ui.ctx().animate_bool(resp.id, resp.hovered() || resp.has_focus());
+    let (p, c, r) = (ui.painter(), rect.center(), size / 2.0);
     if active {
-        let pulse = 0.5 + 0.5 * (t * 4.0).sin();
-        bloom(&p, c, r * 2.0, alpha(color, 0.35 + 0.2 * pulse));
-        p.circle_stroke(c, r + 3.0 + 4.0 * pulse, Stroke::new(1.0_f32, alpha(color, 0.5 * (1.0 - pulse) + 0.2)));
-    } else if hover {
-        bloom(&p, c, r * 1.8, alpha(color, 0.25));
+        p.circle_filled(c, r, color.gamma_multiply(0.18 + 0.08 * hover));
+    } else {
+        p.circle_filled(c, r, veil(0.085 * hover));
     }
-    p.circle_filled(c, r, if active { alpha(color, 0.28) } else { Color32::from_rgba_premultiplied(9, 24, 40, 230) });
-    p.circle_stroke(c, r, Stroke::new(1.2_f32, alpha(color, if hover || active { 0.95 } else { 0.45 })));
-    p.text(
-        c,
-        Align2::CENTER_CENTER,
-        icon,
-        FontId::proportional(size * 0.42),
-        if active || hover { Color32::WHITE } else { alpha(pal.text, 0.9) },
-    );
-    resp
+    icon(p, kind, c, size * 0.50, if active { color } else { mix(pal.text_dim, pal.white, hover) });
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip)
 }

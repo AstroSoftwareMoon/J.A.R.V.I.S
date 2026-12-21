@@ -46,6 +46,9 @@ pub struct ProviderConfig {
     pub max_tokens: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub temperature: Option<f32>,
+    /// Claude reasoning effort: low, medium, high, xhigh or max.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
     /// Ollama `num_ctx`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_window: Option<u32>,
@@ -57,7 +60,7 @@ pub struct ProviderConfig {
 }
 
 fn default_max_tokens() -> u32 {
-    4096
+    32_000
 }
 
 impl ProviderConfig {
@@ -70,6 +73,7 @@ impl ProviderConfig {
             api_key_env: key_env.map(str::to_string),
             max_tokens: default_max_tokens(),
             temperature: None,
+            effort: (kind == ProviderKind::Anthropic).then(|| "medium".to_string()),
             context_window: None,
             display_name: Some(name.to_string()),
             headers: BTreeMap::new(),
@@ -99,7 +103,7 @@ pub enum Autonomy {
     /// Ask before sensitive actions (shell, writing files, power…).
     #[default]
     Confirm,
-    /// Never ask. Full Stark mode — use with care.
+    /// Never ask. Use with care.
     Auto,
     /// Sensitive actions are always refused.
     ReadOnly,
@@ -269,7 +273,7 @@ impl Default for VoiceConfig {
 }
 
 /// A "protocol": a named macro the user (or the AI) can trigger,
-/// e.g. "House Party Protocol" or "Protocolo Buenas Noches".
+/// e.g. "Modo trabajo" or "Protocolo Buenas Noches".
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Protocol {
     pub name: String,
@@ -322,13 +326,13 @@ fn yes() -> bool {
 pub struct UiConfig {
     pub scale: f32,
     pub boot_animation: bool,
-    /// Accent hue for the HUD in degrees (190 = arc-reactor cyan).
+    /// Accent hue for the HUD in degrees (160 = aurora green).
     pub accent_hue: f32,
 }
 
 impl Default for UiConfig {
     fn default() -> Self {
-        Self { scale: 1.0, boot_animation: true, accent_hue: 190.0 }
+        Self { scale: 1.0, boot_animation: true, accent_hue: 160.0 }
     }
 }
 
@@ -356,12 +360,13 @@ impl Default for Config {
     fn default() -> Self {
         use ProviderKind::*;
         let mut providers = BTreeMap::new();
-        providers
-            .insert("claude".into(), ProviderConfig::new(Anthropic, "claude-sonnet-5-5", None, Some("ANTHROPIC_API_KEY"), "Claude Sonnet"));
-        providers.insert(
-            "claude-opus".into(),
-            ProviderConfig::new(Anthropic, "claude-opus-5-5", None, Some("ANTHROPIC_API_KEY"), "Claude Opus"),
-        );
+        for (id, model, name) in [
+            ("claude", "claude-opus-5-6", "Claude Opus"),
+            ("claude-sonnet", "claude-sonnet-5-6", "Claude Sonnet"),
+            ("claude-haiku", "claude-haiku-5-5", "Claude Haiku"),
+        ] {
+            providers.insert(id.into(), ProviderConfig::new(Anthropic, model, None, Some("ANTHROPIC_API_KEY"), name));
+        }
         let mut ollama = ProviderConfig::new(Ollama, "llama3.2", Some("http://localhost:11434"), None, "Ollama (local)");
         ollama.context_window = Some(8192);
         providers.insert("ollama".into(), ollama);
@@ -437,11 +442,11 @@ fn default_protocols() -> Vec<Protocol> {
             ],
         },
         Protocol {
-            name: "House Party".into(),
+            name: "Modo fiesta".into(),
             description: "Fiesta en casa: música y volumen alto / Party mode: music and volume up".into(),
-            triggers: vec!["house party".into(), "fiesta en casa".into(), "modo fiesta".into()],
+            triggers: vec!["party mode".into(), "fiesta en casa".into(), "modo fiesta".into()],
             actions: vec![
-                Say { text: "Protocolo House Party activado.".into() },
+                Say { text: "Modo fiesta activado.".into() },
                 Open { target: "https://open.spotify.com/search/party".into() },
                 Wait { ms: 1500 },
                 Ask { prompt: "Raise the media volume to 80% with media_control.".into() },
@@ -529,6 +534,12 @@ impl Config {
         }
         let body = toml::to_string_pretty(self)?;
         std::fs::write(path, format!("{HEADER}{body}"))?;
+        // The file may hold API keys: owner-only access.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        }
         Ok(())
     }
 

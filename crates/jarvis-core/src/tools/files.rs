@@ -10,6 +10,32 @@ pub(super) fn register(r: &mut ToolRegistry) {
     r.add(Arc::new(ListDir));
 }
 
+/// Files that usually hold secrets (hidden files and folders, keys, app data).
+/// Symlinks are resolved so a harmless-looking link cannot dodge the check.
+fn is_private(path: &std::path::Path) -> bool {
+    const WORDS: [&str; 13] = [
+        "appdata",
+        "application support",
+        "keychain",
+        "id_rsa",
+        "id_ed25519",
+        ".pem",
+        ".key",
+        ".kdbx",
+        "password",
+        "credential",
+        "secret",
+        "token",
+        "/etc/shadow",
+    ];
+    let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    [path, real.as_path()].iter().any(|p| {
+        let low = p.to_string_lossy().to_lowercase();
+        let hidden = p.components().any(|c| matches!(c, std::path::Component::Normal(n) if n.to_string_lossy().starts_with('.')));
+        hidden || WORDS.iter().any(|w| low.contains(w))
+    })
+}
+
 struct ReadFile;
 
 #[async_trait]
@@ -22,6 +48,16 @@ impl Tool for ReadFile {
     }
     fn schema(&self) -> Value {
         schema(json!({"path": {"type": "string"}, "max_chars": {"type": "integer", "description": "Default 20000"}}), &["path"])
+    }
+    fn risk(&self, args: &Value) -> Risk {
+        if is_private(&util::expand_tilde(&arg_str(args, "path").unwrap_or_default())) {
+            Risk::Sensitive
+        } else {
+            Risk::Safe
+        }
+    }
+    fn describe_call(&self, args: &Value) -> String {
+        format!("read {}", arg_str(args, "path").unwrap_or_default())
     }
     async fn call(&self, args: Value, _ctx: &ToolContext) -> Result<ToolOutput> {
         let path = util::expand_tilde(&req_str(&args, "path")?);
@@ -110,5 +146,18 @@ impl Tool for ListDir {
             .map(|(d, n, s)| if d { format!("[dir]  {n}/") } else { format!("       {n}  ({})", util::human_bytes(s)) })
             .collect();
         Ok(ToolOutput::text(format!("{} ({} entries)\n{}", path.display(), total, lines.join("\n"))))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_private;
+    use std::path::Path;
+
+    #[test]
+    fn secrets_need_authorization() {
+        assert!(is_private(Path::new("/home/u/.ssh/id_ed25519")));
+        assert!(is_private(Path::new("/home/u/proyecto/.env")));
+        assert!(!is_private(Path::new("/home/u/Documents/notas.md")));
     }
 }

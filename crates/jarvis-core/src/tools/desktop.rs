@@ -86,10 +86,12 @@ impl Tool for Open {
         schema(json!({"target": {"type": "string", "description": "URL, path or application name"}}), &["target"])
     }
     fn risk(&self, args: &Value) -> Risk {
-        // URLs and existing files are harmless; launching arbitrary programs is not.
-        match arg_str(args, "target") {
-            Some(t) if looks_like_url(&t) || util::expand_tilde(&t).exists() => Risk::Safe,
-            _ => Risk::Sensitive,
+        // Only web pages open freely: "opening" a local file may execute it.
+        let t = arg_str(args, "target").unwrap_or_default().trim().to_lowercase();
+        if t.starts_with("https://") || t.starts_with("http://") || (t.starts_with("www.") && !t.contains(' ')) {
+            Risk::Safe
+        } else {
+            Risk::Sensitive
         }
     }
     fn describe_call(&self, args: &Value) -> String {

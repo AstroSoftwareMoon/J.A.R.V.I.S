@@ -1,4 +1,4 @@
-//! Protocols: user-defined macros ("House Party Protocol", "Modo trabajo"…).
+//! Protocols: user-defined macros ("Modo trabajo", "Buenas noches"…).
 
 use super::*;
 use crate::config::{Protocol, ProtocolAction};

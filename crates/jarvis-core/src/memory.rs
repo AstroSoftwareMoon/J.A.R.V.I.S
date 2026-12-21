@@ -143,7 +143,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("jarvis-mem-test-{}", std::process::id()));
         let mut m = MemoryStore::load(dir.clone());
         let id = m.add("El café favorito del señor es el espresso doble").unwrap();
-        m.add("Pepper's birthday is in May").unwrap();
+        m.add("Ana's birthday is in May").unwrap();
         assert_eq!(m.search("cafe favorito")[0].id, id);
         assert!(m.remove(id).unwrap());
         assert_eq!(MemoryStore::load(dir.clone()).facts.len(), 1);

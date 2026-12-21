@@ -1,14 +1,21 @@
-//! HUD look & feel: palette, fonts and egui visuals.
+//! Look & feel: aurora palette, fonts and egui visuals.
 
-use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, FontId, Stroke, TextStyle};
+use eframe::egui::{self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Stroke, TextStyle};
 use std::sync::Arc;
 
-static ORBITRON: &[u8] = include_bytes!("../../../../assets/fonts/Orbitron.ttf");
-static RAJDHANI: &[u8] = include_bytes!("../../../../assets/fonts/Rajdhani-Medium.ttf");
+static DISPLAY: &[u8] = include_bytes!("../../../../assets/fonts/Michroma-Regular.ttf");
+static REGULAR: &[u8] = include_bytes!("../../../../assets/fonts/BeVietnamPro-Regular.ttf");
+static MEDIUM: &[u8] = include_bytes!("../../../../assets/fonts/BeVietnamPro-Medium.ttf");
+static STRONG: &[u8] = include_bytes!("../../../../assets/fonts/BeVietnamPro-SemiBold.ttf");
+
+pub const INK: Color32 = Color32::from_rgb(9, 13, 19);
 
 #[derive(Clone, Copy)]
 pub struct Palette {
+    /// Main aurora colour (mint by default) and its two companions.
     pub accent: Color32,
+    pub sky: Color32,
+    pub lilac: Color32,
     pub amber: Color32,
     pub red: Color32,
     pub green: Color32,
@@ -17,99 +24,105 @@ pub struct Palette {
     pub white: Color32,
 }
 
-impl Palette {
-    pub fn from_hue(hue_deg: f32) -> Self {
-        let accent: Color32 = egui::ecolor::Hsva::new(hue_deg / 360.0, 1.0, 1.0, 1.0).into();
-        Self {
-            accent,
-            amber: Color32::from_rgb(255, 176, 0),
-            red: Color32::from_rgb(255, 72, 72),
-            green: Color32::from_rgb(60, 255, 170),
-            text: Color32::from_rgb(196, 236, 255),
-            text_dim: Color32::from_rgb(105, 140, 165),
-            white: Color32::from_rgb(235, 250, 255),
-        }
-    }
+fn hsv(h: f32, s: f32, v: f32) -> Color32 {
+    egui::ecolor::Hsva::new((h / 360.0).rem_euclid(1.0), s, v, 1.0).into()
+}
 
-    /// Accent with alpha (0..1).
-    /// (Gamma-space premultiplication, so stacked glows add up as expected.)
-    pub fn a(&self, c: Color32, alpha: f32) -> Color32 {
-        c.gamma_multiply(alpha.clamp(0.0, 1.0))
+impl Palette {
+    pub fn from_hue(hue: f32) -> Self {
+        Self {
+            accent: hsv(hue, 0.84, 0.92),
+            sky: hsv(hue + 50.0, 0.88, 1.0),
+            lilac: hsv(hue + 104.0, 0.76, 1.0),
+            amber: Color32::from_rgb(255, 194, 112),
+            red: Color32::from_rgb(255, 118, 122),
+            green: Color32::from_rgb(126, 231, 168),
+            text: Color32::from_rgb(222, 229, 235),
+            text_dim: Color32::from_rgb(139, 152, 165),
+            white: Color32::from_rgb(248, 251, 253),
+        }
     }
 }
 
-pub fn orbitron(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name("orbitron".into()))
+/// White veil used for glass surfaces and hairlines.
+pub fn veil(a: f32) -> Color32 {
+    Color32::WHITE.gamma_multiply(a)
+}
+
+pub fn display(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("display".into()))
+}
+
+pub fn medium(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("medium".into()))
+}
+
+pub fn strong(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("strong".into()))
 }
 
 pub fn install(ctx: &egui::Context, pal: &Palette) {
     let mut fonts = FontDefinitions::default();
-    fonts.font_data.insert("orbitron".into(), Arc::new(FontData::from_static(ORBITRON)));
-    fonts.font_data.insert("rajdhani".into(), Arc::new(FontData::from_static(RAJDHANI)));
-    let mut orbitron_family = vec!["orbitron".to_string()];
-    orbitron_family.extend(fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default());
-    fonts.families.insert(FontFamily::Name("orbitron".into()), orbitron_family);
-    if let Some(prop) = fonts.families.get_mut(&FontFamily::Proportional) {
-        prop.insert(0, "rajdhani".into());
-        // Hack covers ● ▸ ◆ ↓ ↑ that the UI fonts lack.
-        prop.push("Hack".into());
-    }
-    if let Some(orb) = fonts.families.get_mut(&FontFamily::Name("orbitron".into())) {
-        orb.push("Hack".into());
+    // egui's bundled fonts stay as fallback for symbols and emoji.
+    let mut fallback = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+    fallback.push("Hack".into());
+    for (name, bytes) in [("display", DISPLAY), ("regular", REGULAR), ("medium", MEDIUM), ("strong", STRONG)] {
+        fonts.font_data.insert(name.into(), Arc::new(FontData::from_static(bytes)));
+        let mut family = vec![name.to_string()];
+        if name == "display" {
+            family.push("medium".into());
+        }
+        family.extend(fallback.iter().cloned());
+        let key = if name == "regular" { FontFamily::Proportional } else { FontFamily::Name(name.into()) };
+        fonts.families.insert(key, family);
     }
     ctx.set_fonts(fonts);
 
     let mut style = (*ctx.style()).clone();
     style.text_styles = [
-        (TextStyle::Heading, FontId::new(22.0, FontFamily::Name("orbitron".into()))),
-        (TextStyle::Body, FontId::new(17.0, FontFamily::Proportional)),
-        (TextStyle::Button, FontId::new(16.0, FontFamily::Proportional)),
-        (TextStyle::Small, FontId::new(13.0, FontFamily::Proportional)),
-        (TextStyle::Monospace, FontId::new(13.5, FontFamily::Monospace)),
+        (TextStyle::Heading, strong(20.0)),
+        (TextStyle::Body, FontId::proportional(14.5)),
+        (TextStyle::Button, medium(13.5)),
+        (TextStyle::Small, FontId::proportional(12.0)),
+        (TextStyle::Monospace, FontId::monospace(12.5)),
     ]
     .into();
-    style.spacing.item_spacing = egui::vec2(8.0, 6.0);
-    style.spacing.button_padding = egui::vec2(10.0, 5.0);
+    style.spacing.item_spacing = egui::vec2(8.0, 7.0);
+    style.spacing.button_padding = egui::vec2(12.0, 6.0);
+    style.spacing.interact_size.y = 28.0;
     style.spacing.scroll.bar_width = 5.0;
     style.spacing.scroll.floating = true;
-    style.spacing.interact_size.y = 26.0;
 
     let mut v = egui::Visuals::dark();
-    // Panels are transparent: the animated backdrop shows through glass cards.
-    v.panel_fill = Color32::TRANSPARENT;
-    v.window_fill = Color32::from_rgb(6, 15, 27);
-    v.extreme_bg_color = Color32::from_rgba_premultiplied(2, 7, 13, 230);
-    v.faint_bg_color = Color32::from_rgb(9, 18, 30);
-    v.code_bg_color = Color32::from_rgb(4, 14, 24);
-    v.override_text_color = Some(pal.text);
-    v.hyperlink_color = pal.accent;
-    v.selection.bg_fill = pal.a(pal.accent, 0.35);
+    v.panel_fill = Color32::TRANSPARENT; // the backdrop shows through
+    v.window_fill = Color32::from_rgb(17, 23, 31);
+    v.extreme_bg_color = Color32::from_rgb(11, 16, 22);
+    v.faint_bg_color = veil(0.03);
+    v.code_bg_color = Color32::from_rgb(11, 16, 22);
+    v.hyperlink_color = pal.sky;
+    v.selection.bg_fill = pal.accent.gamma_multiply(0.28);
     v.selection.stroke = Stroke::new(1.0_f32, pal.accent);
-    v.window_stroke = Stroke::new(1.0_f32, pal.a(pal.accent, 0.45));
-    v.window_corner_radius = egui::CornerRadius::same(16);
-    v.window_shadow = egui::epaint::Shadow { offset: [0, 10], blur: 60, spread: 4, color: pal.a(pal.accent, 0.22) };
-    v.popup_shadow = egui::epaint::Shadow { offset: [0, 6], blur: 24, spread: 0, color: Color32::from_black_alpha(160) };
-    v.menu_corner_radius = egui::CornerRadius::same(10);
+    v.window_stroke = Stroke::new(1.0_f32, veil(0.09));
+    v.window_corner_radius = CornerRadius::same(18);
+    v.menu_corner_radius = CornerRadius::same(12);
+    v.window_shadow = egui::epaint::Shadow { offset: [0, 18], blur: 60, spread: 0, color: Color32::from_black_alpha(150) };
+    v.popup_shadow = egui::epaint::Shadow { offset: [0, 8], blur: 28, spread: 0, color: Color32::from_black_alpha(130) };
 
     let w = &mut v.widgets;
-    w.noninteractive.bg_stroke = Stroke::new(1.0_f32, pal.a(pal.accent, 0.14));
+    w.noninteractive.bg_stroke = Stroke::new(1.0_f32, veil(0.07));
     w.noninteractive.fg_stroke = Stroke::new(1.0_f32, pal.text);
-    w.inactive.bg_fill = Color32::from_rgba_premultiplied(9, 24, 40, 220);
-    w.inactive.weak_bg_fill = Color32::from_rgba_premultiplied(9, 24, 40, 220);
-    w.inactive.bg_stroke = Stroke::new(1.0_f32, pal.a(pal.accent, 0.25));
-    w.inactive.fg_stroke = Stroke::new(1.0_f32, pal.text);
-    w.hovered.bg_fill = Color32::from_rgb(12, 44, 66);
-    w.hovered.weak_bg_fill = Color32::from_rgb(12, 44, 66);
-    w.hovered.bg_stroke = Stroke::new(1.0_f32, pal.accent);
-    w.hovered.fg_stroke = Stroke::new(1.5_f32, pal.white);
-    w.active.bg_fill = pal.a(pal.accent, 0.45);
-    w.active.weak_bg_fill = pal.a(pal.accent, 0.45);
-    w.active.bg_stroke = Stroke::new(1.5_f32, pal.accent);
-    w.active.fg_stroke = Stroke::new(1.5_f32, pal.white);
-    w.open = w.hovered;
-    for wv in [&mut w.noninteractive, &mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
-        wv.corner_radius = egui::CornerRadius::same(8);
+    for (wv, fill, line) in
+        [(&mut w.inactive, 0.06, 0.09), (&mut w.hovered, 0.10, 0.16), (&mut w.active, 0.15, 0.22), (&mut w.open, 0.10, 0.16)]
+    {
+        // `bg_fill` paints checkboxes and slider rails, which need more contrast.
+        wv.bg_fill = veil(fill * 2.0);
+        wv.weak_bg_fill = veil(fill);
+        wv.bg_stroke = Stroke::new(1.0_f32, veil(line));
+        wv.fg_stroke = Stroke::new(1.2_f32, pal.text);
         wv.expansion = 0.0;
+    }
+    for wv in [&mut w.noninteractive, &mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
+        wv.corner_radius = CornerRadius::same(10);
     }
     style.visuals = v;
     ctx.set_style(style);

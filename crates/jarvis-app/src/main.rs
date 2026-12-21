@@ -11,7 +11,7 @@ use std::path::PathBuf;
     name = "jarvis",
     version,
     about = "J.A.R.V.I.S. — asistente de IA avanzado / advanced AI assistant",
-    long_about = "J.A.R.V.I.S. — Just A Rather Very Intelligent System.\n\
+    long_about = "J.A.R.V.I.S. — asistente personal de IA / personal AI assistant.\n\
                   Sin subcomando abre el HUD gráfico. Without a subcommand it opens the graphical HUD."
 )]
 struct Args {

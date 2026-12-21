@@ -181,6 +181,8 @@ fn normalize(s: &str) -> String {
 /// If the transcript addresses the assistant ("Jarvis, ¿qué hora es?"),
 /// return the command part (possibly empty when only the name was said).
 pub fn extract_command(transcript: &str, wake_word: &str, aliases: &[String]) -> Option<String> {
+    // Whisper sometimes spells the name out.
+    let transcript = &transcript.replace("J.A.R.V.I.S.", "Jarvis").replace("J.A.R.V.I.S", "Jarvis");
     let norm = normalize(transcript);
     let words: Vec<&str> = norm.split_whitespace().collect();
     let wake: Vec<String> = std::iter::once(normalize(wake_word).trim().to_string())
@@ -207,11 +209,11 @@ mod tests {
     fn splits_streamed_sentences() {
         let mut b = SentenceBuffer::new();
         let mut got = Vec::new();
-        for d in ["Buenos días, se", "ñor. La temperatura es de 21.5 grados", " en Malibú! ¿Desea algo más?", " Fin"] {
+        for d in ["Buenos días, se", "ñor. La temperatura es de 21.5 grados", " en Bogotá! ¿Desea algo más?", " Fin"] {
             got.extend(b.push(d));
         }
         got.extend(b.flush());
-        assert_eq!(got, vec!["Buenos días, señor.", "La temperatura es de 21.5 grados en Malibú!", "¿Desea algo más?", "Fin"]);
+        assert_eq!(got, vec!["Buenos días, señor.", "La temperatura es de 21.5 grados en Bogotá!", "¿Desea algo más?", "Fin"]);
     }
 
     #[test]
@@ -236,6 +238,7 @@ mod tests {
         let aliases = vec!["yarvis".to_string()];
         assert_eq!(extract_command("Jarvis, ¿qué hora es?", "jarvis", &aliases).as_deref(), Some("¿qué hora es?"));
         assert_eq!(extract_command("Oye Yarvis abre Spotify", "jarvis", &aliases).as_deref(), Some("abre Spotify"));
+        assert_eq!(extract_command("J.A.R.V.I.S., pon música", "jarvis", &aliases).as_deref(), Some("pon música"));
         assert_eq!(extract_command("Jarvis.", "jarvis", &aliases).as_deref(), Some(""));
         assert_eq!(extract_command("hoy hace sol", "jarvis", &aliases), None);
     }

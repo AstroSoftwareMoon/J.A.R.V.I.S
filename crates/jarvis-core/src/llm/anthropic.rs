@@ -55,6 +55,7 @@ pub(crate) fn to_wire_messages(messages: &[Message]) -> Vec<Value> {
                         "type": "image",
                         "source": {"type": "base64", "media_type": image.media_type, "data": image.data}
                     })),
+                    Part::Native { block } => Some(block.clone()),
                     Part::ToolUse { id, name, input } => Some(json!({"type": "tool_use", "id": id, "name": name, "input": input})),
                     Part::ToolResult { id, content, is_error, image, .. } => {
                         let mut blocks = vec![json!({"type": "text", "text": if content.is_empty() { "(empty)" } else { content }})];
@@ -83,9 +84,15 @@ pub(crate) fn to_wire_messages(messages: &[Message]) -> Vec<Value> {
 #[derive(Default)]
 struct Block {
     kind: String,
-    id: String,
-    name: String,
+    /// The block exactly as announced, completed with its deltas.
+    raw: Value,
     json: String,
+}
+
+fn append(raw: &mut Value, key: &str, more: &str) {
+    let mut s = raw[key].as_str().unwrap_or("").to_string();
+    s.push_str(more);
+    raw[key] = Value::String(s);
 }
 
 /// Incremental parser for the Anthropic event stream.
@@ -101,41 +108,46 @@ impl StreamState {
         let idx = ev.get("index").and_then(Value::as_u64).unwrap_or(0);
         match ev.get("type").and_then(Value::as_str).unwrap_or("") {
             "content_block_start" => {
-                let cb = &ev["content_block"];
-                let kind = cb["type"].as_str().unwrap_or("").to_string();
-                let mut block = Block { kind: kind.clone(), ..Default::default() };
-                if kind == "tool_use" {
-                    block.id = cb["id"].as_str().unwrap_or("").to_string();
-                    block.name = cb["name"].as_str().unwrap_or("").to_string();
-                } else if kind == "text" {
-                    if let Some(t) = cb["text"].as_str().filter(|t| !t.is_empty()) {
+                let raw = ev["content_block"].clone();
+                let kind = raw["type"].as_str().unwrap_or("").to_string();
+                if kind == "text" {
+                    if let Some(t) = raw["text"].as_str().filter(|t| !t.is_empty()) {
                         self.turn.text.push_str(t);
                         on_delta(t);
                     }
                 }
-                self.blocks.insert(idx, block);
+                self.blocks.insert(idx, Block { kind, raw, json: String::new() });
             }
             "content_block_delta" => {
                 let d = &ev["delta"];
+                let Some(b) = self.blocks.get_mut(&idx) else { return Ok(()) };
                 match d["type"].as_str().unwrap_or("") {
                     "text_delta" => {
                         if let Some(t) = d["text"].as_str() {
+                            append(&mut b.raw, "text", t);
                             self.turn.text.push_str(t);
                             on_delta(t);
                         }
                     }
-                    "input_json_delta" => {
-                        if let (Some(b), Some(pj)) = (self.blocks.get_mut(&idx), d["partial_json"].as_str()) {
-                            b.json.push_str(pj);
-                        }
-                    }
+                    "input_json_delta" => b.json.push_str(d["partial_json"].as_str().unwrap_or("")),
+                    "thinking_delta" => append(&mut b.raw, "thinking", d["thinking"].as_str().unwrap_or("")),
+                    "signature_delta" => append(&mut b.raw, "signature", d["signature"].as_str().unwrap_or("")),
                     _ => {}
                 }
             }
             "content_block_stop" => {
                 if let Some(b) = self.blocks.remove(&idx) {
-                    if b.kind == "tool_use" {
-                        self.turn.tool_calls.push(ToolCall { id: b.id, name: b.name, input: super::parse_args(&b.json) });
+                    match b.kind.as_str() {
+                        "tool_use" => {
+                            let id = b.raw["id"].as_str().unwrap_or("").to_string();
+                            let name = b.raw["name"].as_str().unwrap_or("").to_string();
+                            let input = super::parse_args(&b.json);
+                            self.turn.parts.push(Part::ToolUse { id: id.clone(), name: name.clone(), input: input.clone() });
+                            self.turn.tool_calls.push(ToolCall { id, name, input });
+                        }
+                        "text" => self.turn.parts.push(Part::Text { text: b.raw["text"].as_str().unwrap_or("").to_string() }),
+                        "thinking" | "redacted_thinking" => self.turn.parts.push(Part::Native { block: b.raw }),
+                        _ => {}
                     }
                 }
             }
@@ -172,14 +184,18 @@ impl LlmProvider for Anthropic {
             "system": req.system,
             "messages": to_wire_messages(req.messages),
             "stream": true,
+            // Reuse the unchanged prefix (tools, system, history) between steps.
+            "cache_control": {"type": "ephemeral"},
         });
         if !req.tools.is_empty() {
             body["tools"] = Value::Array(
                 req.tools.iter().map(|t| json!({"name": t.name, "description": t.description, "input_schema": t.schema})).collect(),
             );
         }
-        if let Some(t) = self.cfg.temperature {
-            body["temperature"] = json!(t);
+        // Current Claude models reject sampling parameters: depth is controlled
+        // with `effort` instead.
+        if let Some(e) = self.cfg.effort.as_deref().filter(|e| !e.is_empty()) {
+            body["output_config"] = json!({ "effort": e });
         }
         let resp = self.request(reqwest::Method::POST, "/v1/messages")?.json(&body).send().await.context("connecting to Anthropic")?;
         let resp = check_status(resp).await?;
@@ -236,6 +252,24 @@ mod tests {
         assert_eq!(st.turn.tool_calls[0].name, "weather");
         assert_eq!(st.turn.tool_calls[0].input["location"], "Madrid");
         assert_eq!(st.turn.stop_reason.as_deref(), Some("tool_use"));
+    }
+
+    #[test]
+    fn thinking_blocks_are_echoed_unchanged_and_in_order() {
+        let events = [
+            r#"{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}"#,
+            r#"{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"sig=="}}"#,
+            r#"{"type":"content_block_stop","index":0}"#,
+            r#"{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"t1","name":"weather","input":{}}}"#,
+            r#"{"type":"content_block_stop","index":1}"#,
+        ];
+        let mut st = StreamState::default();
+        for e in events {
+            st.handle(&serde_json::from_str(e).unwrap(), &|_| {}).unwrap();
+        }
+        let wire = to_wire_messages(&[Message { role: Role::Assistant, parts: st.turn.parts }]);
+        assert_eq!(wire[0]["content"][0], json!({"type": "thinking", "thinking": "", "signature": "sig=="}));
+        assert_eq!(wire[0]["content"][1]["type"], "tool_use");
     }
 
     #[test]

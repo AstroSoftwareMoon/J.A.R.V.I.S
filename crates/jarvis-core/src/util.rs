@@ -251,10 +251,10 @@ mod tests {
     #[test]
     fn html_to_text_strips_markup() {
         let t = html_to_text(
-            "<html><head><title>x</title></head><body><script>bad()</script><h1>Hola&nbsp;mundo</h1><p>Tony &amp; Pepper</p></body></html>",
+            "<html><head><title>x</title></head><body><script>bad()</script><h1>Hola&nbsp;mundo</h1><p>Ana &amp; Luis</p></body></html>",
         );
         assert!(t.contains("Hola mundo"));
-        assert!(t.contains("Tony & Pepper"));
+        assert!(t.contains("Ana & Luis"));
         assert!(!t.contains("bad()"));
     }
 

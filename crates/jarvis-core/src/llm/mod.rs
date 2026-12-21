@@ -56,6 +56,11 @@ pub enum Part {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         image: Option<ImageData>,
     },
+    /// Provider-native block that must be echoed back byte for byte while a
+    /// tool loop is running (e.g. Claude's signed `thinking` blocks).
+    Native {
+        block: Value,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -115,6 +120,8 @@ pub struct ToolCall {
 pub struct Turn {
     pub text: String,
     pub tool_calls: Vec<ToolCall>,
+    /// The turn in its original block order, when the provider needs it echoed.
+    pub parts: Vec<Part>,
     pub stop_reason: Option<String>,
 }
 

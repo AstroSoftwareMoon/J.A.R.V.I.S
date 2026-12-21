@@ -8,8 +8,8 @@
 
 language = "es"                 # es | en
 user_title = "señor"            # how J.A.R.V.I.S. addresses you ("sir", "jefe"…)
-user_name = "Tony"
-location = "Malibu"             # default city for the weather tool
+user_name = "Ana"
+location = "Madrid"             # default city for the weather tool
 active_provider = "claude"      # key of a [providers.*] table below
 autonomy = "confirm"            # confirm | auto | readonly
 max_tool_iterations = 10        # max chained tool calls per request
@@ -21,16 +21,18 @@ custom_instructions = "Soy desarrollador. Responde con humor seco y muy breve."
 
 [providers.claude]
 kind = "anthropic"
-model = "claude-sonnet-5-5"
+model = "claude-opus-5-6"
 api_key_env = "ANTHROPIC_API_KEY"
-max_tokens = 4096
-display_name = "Claude Sonnet"
-
-[providers.claude-opus]
-kind = "anthropic"
-model = "claude-opus-5-5"
-api_key_env = "ANTHROPIC_API_KEY"
+max_tokens = 32000
+effort = "medium"               # low | medium | high | xhigh | max
 display_name = "Claude Opus"
+
+[providers.claude-haiku]         # fast and inexpensive / rápido y económico
+kind = "anthropic"
+model = "claude-haiku-5-5"
+api_key_env = "ANTHROPIC_API_KEY"
+effort = "medium"
+display_name = "Claude Haiku"
 
 [providers.ollama]
 kind = "ollama"
@@ -107,17 +109,17 @@ max_record_secs = 30
 [ui]
 scale = 1.0
 boot_animation = true
-accent_hue = 190.0              # 190 = arc-reactor cyan, 30 = gold, 0 = red
+accent_hue = 160.0              # 160 = aurora, 20 = sunset, 280 = violet
 
 # ---------------------------------------------------------------- protocols
 # Action types: open, shell, say, wait, notify, ask (hand a step to the AI)
 
 [[protocols]]
-name = "House Party"
+name = "Modo fiesta"
 description = "Party mode / Modo fiesta"
-triggers = ["house party", "fiesta en casa"]
+triggers = ["party mode", "fiesta en casa"]
 actions = [
-  { type = "say", text = "Protocolo House Party activado." },
+  { type = "say", text = "Modo fiesta activado." },
   { type = "open", target = "https://open.spotify.com" },
   { type = "wait", ms = 1500 },
   { type = "ask", prompt = "Raise the media volume to 80% with media_control." },
@@ -138,7 +140,7 @@ actions = [
 [[mcp_servers]]
 name = "files"
 command = "npx"
-args = ["-y", "@modelcontextprotocol/server-filesystem", "/home/tony/Documents"]
+args = ["-y", "@modelcontextprotocol/server-filesystem", "/home/ana/Documents"]
 trusted = false                 # true = no confirmation for its tools
 
 # [[mcp_servers]]

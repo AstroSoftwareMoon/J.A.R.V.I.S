@@ -22,7 +22,7 @@ impl Tool for Remember {
             .into()
     }
     fn schema(&self) -> Value {
-        schema(json!({"fact": {"type": "string", "description": "Self-contained fact, e.g. 'User's dog is called Dum-E'"}}), &["fact"])
+        schema(json!({"fact": {"type": "string", "description": "Self-contained fact, e.g. 'User's dog is called Luna'"}}), &["fact"])
     }
     async fn call(&self, args: Value, ctx: &ToolContext) -> Result<ToolOutput> {
         let fact = req_str(&args, "fact")?;

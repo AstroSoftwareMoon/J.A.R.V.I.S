@@ -14,7 +14,7 @@ use std::time::Duration;
 use tokio::sync::Mutex;
 
 fn cyan(s: &str) -> String {
-    s.truecolor(0, 212, 255).to_string()
+    s.truecolor(120, 235, 200).to_string()
 }
 
 fn dim(s: &str) -> String {
@@ -42,7 +42,7 @@ impl Output {
 
     fn header(&mut self) {
         if !self.printed_header {
-            print!("{} ", "J.A.R.V.I.S. ›".truecolor(0, 212, 255).bold());
+            print!("{} ", "J.A.R.V.I.S. ›".truecolor(120, 235, 200).bold());
             self.printed_header = true;
         }
     }
@@ -174,7 +174,7 @@ pub fn chat(session: Session) -> Result<()> {
 
     let hour = chrono::Timelike::hour(&chrono::Local::now());
     let greet = i18n::greeting(lang, hour, &config.title());
-    println!("{} {}\n", "J.A.R.V.I.S. ›".truecolor(0, 212, 255).bold(), greet);
+    println!("{} {}\n", "J.A.R.V.I.S. ›".truecolor(120, 235, 200).bold(), greet);
     out.speak(&greet);
     println!("{}\n", dim(if lang == Lang::Es { "Escriba /help para ver los comandos." } else { "Type /help for commands." }));
 
@@ -193,7 +193,7 @@ pub fn chat(session: Session) -> Result<()> {
                 out.speak(&t);
             }
         }
-        let prompt = format!("{} ", "›".truecolor(0, 212, 255).bold());
+        let prompt = format!("{} ", "›".truecolor(120, 235, 200).bold());
         let line = match rl.readline(&prompt) {
             Ok(l) => l,
             Err(rustyline::error::ReadlineError::Interrupted) => {

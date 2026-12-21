@@ -197,7 +197,7 @@ impl Tool for Weather {
             .into()
     }
     fn schema(&self) -> Value {
-        schema(json!({"location": {"type": "string", "description": "City name, e.g. 'Madrid' or 'Malibu'"}}), &[])
+        schema(json!({"location": {"type": "string", "description": "City name, e.g. 'Madrid' or 'Bogotá'"}}), &[])
     }
     async fn call(&self, args: Value, ctx: &ToolContext) -> Result<ToolOutput> {
         let lang = ctx.lang();

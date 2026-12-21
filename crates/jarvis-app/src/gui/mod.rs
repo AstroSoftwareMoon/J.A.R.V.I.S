@@ -1,4 +1,4 @@
-//! The J.A.R.V.I.S. HUD — an arc-reactor themed desktop interface.
+//! The J.A.R.V.I.S. HUD — an animated desktop interface built around the Aurora core.
 
 mod hud;
 mod icon;
@@ -29,9 +29,9 @@ pub fn run(overrides: Overrides) -> Result<()> {
     let viewport = egui::ViewportBuilder::default()
         .with_title("J.A.R.V.I.S.")
         .with_app_id("jarvis")
-        .with_inner_size([1440.0, 900.0])
-        .with_min_inner_size([980.0, 640.0])
-        .with_icon(Arc::new(icon::reactor_icon(128)));
+        .with_inner_size([1360.0, 860.0])
+        .with_min_inner_size([620.0, 560.0])
+        .with_icon(Arc::new(icon::aurora_icon(128)));
     let options = eframe::NativeOptions { viewport, ..Default::default() };
     eframe::run_native("J.A.R.V.I.S.", options, Box::new(move |cc| Ok(Box::new(JarvisApp::new(cc, s)))))
         .map_err(|e| anyhow::anyhow!("GUI error: {e}"))
@@ -68,7 +68,6 @@ impl ChatEntry {
 
 struct Activity {
     time: String,
-    icon: &'static str,
     text: String,
     color: Color32,
 }
@@ -98,7 +97,6 @@ struct JarvisApp {
     memory: Arc<Mutex<MemoryStore>>,
     config: Config,
     pal: Palette,
-    tool_count: usize,
     provider_label: String,
 
     chat: Vec<ChatEntry>,
@@ -129,7 +127,8 @@ struct JarvisApp {
     models_tx: std::sync::mpsc::Sender<(String, Result<Vec<String>, String>)>,
     img_seq: u64,
     focus_input: bool,
-    reactor_pos: Option<egui::Pos2>,
+    aurora: hud::Aurora,
+    show_panels: bool,
 }
 
 impl JarvisApp {
@@ -139,11 +138,10 @@ impl JarvisApp {
         cc.egui_ctx.set_zoom_factor(s.config.ui.scale);
         egui_extras::install_image_loaders(&cc.egui_ctx);
 
-        let (memory, tool_count, provider_label, telemetry_src) = s.rt.block_on(async {
+        let (memory, provider_label) = s.rt.block_on(async {
             let a = s.agent.lock().await;
-            (a.memory(), a.tool_names().len(), a.provider_label(), a.telemetry())
+            (a.memory(), a.provider_label())
         });
-        drop(telemetry_src);
 
         let speaker = Speaker::new(s.config.voice.clone());
         let ctx = cc.egui_ctx.clone();
@@ -210,7 +208,6 @@ impl JarvisApp {
             events: s.events,
             memory,
             pal,
-            tool_count,
             provider_label,
             chat,
             input: String::new(),
@@ -237,11 +234,12 @@ impl JarvisApp {
             models_tx,
             img_seq: 0,
             focus_input: true,
-            reactor_pos: None,
+            aurora: hud::Aurora::new([pal.accent, pal.sky, pal.lilac]),
+            show_panels: true,
             config: s.config,
         };
-        app.log("◆", format!("J.A.R.V.I.S. v{}", jarvis_core::VERSION), app.pal.accent);
-        app.log("◆", app.provider_label.clone(), app.pal.accent);
+        app.log(format!("J.A.R.V.I.S. {}", jarvis_core::VERSION), app.pal.lilac);
+        app.log(app.provider_label.clone(), app.pal.accent);
         if boot_done {
             app.greet();
         }
@@ -252,8 +250,8 @@ impl JarvisApp {
         self.config.language
     }
 
-    fn log(&mut self, icon: &'static str, text: impl Into<String>, color: Color32) {
-        self.activity.push_front(Activity { time: chrono::Local::now().format("%H:%M:%S").to_string(), icon, text: text.into(), color });
+    fn log(&mut self, text: impl Into<String>, color: Color32) {
+        self.activity.push_front(Activity { time: chrono::Local::now().format("%H:%M:%S").to_string(), text: text.into(), color });
         self.activity.truncate(120);
     }
 
@@ -266,8 +264,7 @@ impl JarvisApp {
     fn greet(&mut self) {
         let hour = chrono::Timelike::hour(&chrono::Local::now());
         let g = i18n::greeting(self.lang(), hour, &self.config.title());
-        self.say(&g);
-        self.chat.push(ChatEntry::new(Who::Jarvis, g));
+        self.say(&g); // shown on the welcome screen
     }
 
     fn next_img_uri(&mut self) -> String {
@@ -300,10 +297,10 @@ impl JarvisApp {
     fn phase_color(&self, p: Phase) -> Color32 {
         match p {
             Phase::Idle | Phase::Speaking => self.pal.accent,
-            Phase::Listening => self.pal.green,
-            Phase::Transcribing => Color32::from_rgb(120, 220, 255),
+            Phase::Listening => self.pal.lilac,
+            Phase::Transcribing => self.pal.sky,
             Phase::Thinking | Phase::Acting => self.pal.amber,
-            Phase::Waiting => Color32::from_rgb(255, 140, 0),
+            Phase::Waiting => self.pal.amber,
             Phase::Error => self.pal.red,
         }
     }
@@ -316,7 +313,7 @@ impl JarvisApp {
             Phase::Listening => tr(l, "status.listening").to_string(),
             Phase::Transcribing => tr(l, "status.transcribing").to_string(),
             Phase::Thinking => tr(l, "status.thinking").to_string(),
-            Phase::Acting => format!("{} · {}", tr(l, "status.acting"), self.acting_tool.clone().unwrap_or_default().to_uppercase()),
+            Phase::Acting => view::tool_label(self.acting_tool.as_deref().unwrap_or_default(), l),
             Phase::Speaking => tr(l, "status.speaking").to_string(),
             Phase::Waiting => tr(l, "confirm.title").to_string(),
             Phase::Error => tr(l, "status.error").to_string(),
@@ -391,16 +388,16 @@ impl JarvisApp {
         self.chat.clear();
         let agent = self.agent.clone();
         self.rt.spawn(async move { agent.lock().await.clear() });
-        self.log("✚", tr(self.lang(), "btn.clear"), self.pal.accent);
+        self.log(tr(self.lang(), "btn.clear"), self.pal.accent);
     }
 
     fn attach_screenshot(&mut self) {
         match self.rt.block_on(jarvis_core::media::capture_screen()) {
             Ok(img) => {
                 self.attachments.push(img);
-                self.log("📷", tr(self.lang(), "misc.screenshot_attached"), self.pal.accent);
+                self.log(tr(self.lang(), "misc.screenshot_attached"), self.pal.accent);
             }
-            Err(e) => self.log("✖", e.to_string(), self.pal.red),
+            Err(e) => self.log(e.to_string(), self.pal.red),
         }
     }
 
@@ -412,7 +409,7 @@ impl JarvisApp {
             let _ = agent.lock().await.set_provider(&id);
         });
         let _ = self.config.save();
-        self.log("◆", self.provider_label.clone(), self.pal.accent);
+        self.log(self.provider_label.clone(), self.pal.accent);
     }
 
     fn set_language(&mut self, lang: Lang) {
@@ -437,8 +434,8 @@ impl JarvisApp {
             let _ = agent.lock().await.apply_config(c);
         });
         match cfg.save() {
-            Ok(_) => self.log("✔", tr(lang, "set.saved"), self.pal.green),
-            Err(e) => self.log("✖", e.to_string(), self.pal.red),
+            Ok(_) => self.log(tr(lang, "set.saved"), self.pal.green),
+            Err(e) => self.log(e.to_string(), self.pal.red),
         }
         self.config = cfg;
     }
@@ -470,13 +467,15 @@ impl JarvisApp {
                 }
                 AgentEvent::ToolStarted { name, args } => {
                     let a = util::truncate(&args.to_string(), 140);
-                    self.log("⚙", format!("{name} {a}"), self.pal.amber);
                     self.current_jarvis_entry().tools.push(ToolLine { name: name.clone(), args: a, ok: None, summary: String::new() });
                     self.acting_tool = Some(name);
                 }
                 AgentEvent::ToolFinished { name, ok, summary } => {
                     let color = if ok { self.pal.green } else { self.pal.red };
-                    self.log(if ok { "✔" } else { "✖" }, format!("{name}: {}", util::truncate(&summary, 100)), color);
+                    // A denial was already logged by the dialog.
+                    if summary != "denied" {
+                        self.log(view::tool_label(&name, self.lang()), color);
+                    }
                     let entry = self.current_jarvis_entry();
                     if let Some(line) = entry.tools.iter_mut().rev().find(|l| l.name == name && l.ok.is_none()) {
                         line.ok = Some(ok);
@@ -503,7 +502,7 @@ impl JarvisApp {
                     }
                 }
                 AgentEvent::Error(e) => {
-                    self.log("✖", util::truncate(&e, 160), self.pal.red);
+                    self.log(util::truncate(&e, 160), self.pal.red);
                     self.chat.push(ChatEntry::new(Who::Error, e));
                     self.error_until = Some(Instant::now() + Duration::from_secs(3));
                     self.say(if self.lang() == Lang::Es {
@@ -514,14 +513,14 @@ impl JarvisApp {
                     self.finish_turn();
                 }
                 AgentEvent::Announce(t) => {
-                    self.log("🔔", t.clone(), self.pal.amber);
+                    self.log(t.clone(), self.pal.amber);
                     self.chat.push(ChatEntry::new(Who::Jarvis, format!("🔔 {t}")));
                     self.speaker.say(&t, self.lang());
                     ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational));
                 }
-                AgentEvent::Status(s) => self.log("◆", s, self.pal.text_dim),
+                AgentEvent::Status(s) => self.log(s, self.pal.text_dim),
                 AgentEvent::ConfirmRequest { tool, details, reply } => {
-                    self.log("⚠", format!("{tool}: {}", util::truncate(&details, 80)), self.pal.amber);
+                    self.log(format!("{}: {}", view::tool_label(&tool, self.lang()), util::truncate(&details, 80)), self.pal.amber);
                     self.say(if self.lang() == Lang::Es {
                         "Necesito su autorización, señor."
                     } else {
@@ -554,7 +553,7 @@ impl JarvisApp {
                 VoiceEvent::Heard(text) => {
                     self.listening = false;
                     self.transcribing = false;
-                    self.log("🎤", format!("{}: {text}", tr(self.lang(), "misc.heard")), self.pal.green);
+                    self.log(format!("{}: {text}", tr(self.lang(), "misc.heard")), self.pal.green);
                     self.submit(text);
                 }
                 VoiceEvent::WakeOnly => {
@@ -562,12 +561,12 @@ impl JarvisApp {
                     self.transcribing = false;
                     let yes = tr(self.lang(), "misc.yes_sir");
                     self.speaker.say(yes, self.lang());
-                    self.log("🎤", yes, self.pal.green);
+                    self.log(yes, self.pal.green);
                 }
                 VoiceEvent::Ignored(t) => {
                     self.listening = false;
                     self.transcribing = false;
-                    self.log("·", util::truncate(&t, 60), self.pal.text_dim);
+                    self.log(util::truncate(&t, 60), self.pal.text_dim);
                 }
                 VoiceEvent::Idle => {
                     self.listening = false;
@@ -576,7 +575,7 @@ impl JarvisApp {
                 VoiceEvent::Error(e) => {
                     self.listening = false;
                     self.transcribing = false;
-                    self.log("✖", util::truncate(&e, 200), self.pal.red);
+                    self.log(util::truncate(&e, 200), self.pal.red);
                     if self.voice.hands_free {
                         self.voice.set_hands_free(false);
                         self.chat.push(ChatEntry::new(Who::Error, e));
@@ -587,14 +586,14 @@ impl JarvisApp {
         while let Ok((id, res)) = self.models_rx.try_recv() {
             match res {
                 Ok(list) => {
-                    self.log("◆", format!("{id}: {} models", list.len()), self.pal.accent);
+                    self.log(format!("{id}: {} models", list.len()), self.pal.accent);
                     self.models.insert(id, list);
                 }
-                Err(e) => self.log("✖", format!("{id}: {e}"), self.pal.red),
+                Err(e) => self.log(format!("{id}: {e}"), self.pal.red),
             }
         }
         if let Some(e) = self.speaker.take_error() {
-            self.log("✖", format!("TTS: {}", util::truncate(&e, 160)), self.pal.red);
+            self.log(format!("TTS: {}", util::truncate(&e, 160)), self.pal.red);
         }
     }
 
@@ -622,15 +621,21 @@ impl eframe::App for JarvisApp {
             match res {
                 Ok(img) => {
                     self.attachments.push(img);
-                    self.log("📎", f.name.clone(), self.pal.accent);
+                    self.log(f.name.clone(), self.pal.accent);
                 }
-                Err(e) => self.log("✖", e.to_string(), self.pal.red),
+                Err(e) => self.log(e.to_string(), self.pal.red),
             }
         }
 
         self.top_bar(ctx);
-        self.left_panel(ctx);
-        self.right_panel(ctx);
+        // Panels give way to the conversation on narrow windows.
+        let w = ctx.screen_rect().width();
+        if self.show_panels && w >= 900.0 {
+            self.left_panel(ctx);
+        }
+        if self.show_panels && w >= 1180.0 {
+            self.right_panel(ctx);
+        }
         self.input_bar(ctx);
         self.central(ctx);
         self.confirm_dialog(ctx);
@@ -665,8 +670,10 @@ impl eframe::App for JarvisApp {
             }
         }
 
-        if !self.boot_done {
-            self.boot_overlay(ctx);
+        // The core gathers itself during the first moments, then says hello.
+        if !self.boot_done && self.start.elapsed().as_secs_f32() > 1.6 {
+            self.boot_done = true;
+            self.greet();
         }
 
         // Keyboard shortcuts.
@@ -675,6 +682,12 @@ impl eframe::App for JarvisApp {
         }
 
         let fast = self.busy || self.listening || self.speaker.is_speaking() || !self.boot_done;
-        ctx.request_repaint_after(Duration::from_millis(if fast { 16 } else { 33 }));
+        // Smooth while something happens, calm when idle, frugal in the background.
+        let ms = match (fast, ctx.input(|i| i.focused)) {
+            (true, _) => 16,
+            (false, true) => 33,
+            (false, false) => 200,
+        };
+        ctx.request_repaint_after(Duration::from_millis(ms));
     }
 }

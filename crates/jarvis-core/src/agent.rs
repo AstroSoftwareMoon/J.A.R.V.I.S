@@ -206,6 +206,13 @@ impl Agent {
         self.history.drain(..cut);
     }
 
+    fn drop_native_blocks(&mut self) {
+        for m in &mut self.history {
+            m.parts.retain(|p| !matches!(p, Part::Native { .. }));
+        }
+        self.history.retain(|m| !m.parts.is_empty());
+    }
+
     fn emit(&self, ev: AgentEvent) {
         let _ = self.ctx.events.send(ev);
     }
@@ -223,10 +230,19 @@ impl Agent {
         if parts.is_empty() {
             anyhow::bail!("empty message");
         }
+        // Signed thinking blocks are only valid inside the turn that produced
+        // them (the system prompt changes between turns), so drop old ones.
+        self.drop_native_blocks();
+        let turn_start = self.history.len();
         self.history.push(Message { role: Role::User, parts });
         self.emit(AgentEvent::TurnStarted);
 
         let result = self.run_loop().await;
+        if result.is_err() {
+            // Never keep a half-finished turn: it could poison later requests.
+            self.history.truncate(turn_start);
+        }
+        self.drop_native_blocks();
         self.trim_history();
         self.ctx.memory.lock().unwrap().save_history(&self.history);
         match result {
@@ -244,9 +260,10 @@ impl Agent {
     async fn run_loop(&mut self) -> Result<String> {
         let max_iter = self.config.read().unwrap().max_tool_iterations.max(1);
         let mut final_text = String::new();
+        // Frozen for the whole turn: keeps prompt caching and thinking blocks valid.
+        let system = self.system_prompt();
+        let specs = self.tools.specs();
         for _ in 0..max_iter {
-            let system = self.system_prompt();
-            let specs = self.tools.specs();
             let events = self.ctx.events.clone();
             if !final_text.is_empty() {
                 let _ = events.send(AgentEvent::TextDelta("\n\n".into()));
@@ -257,22 +274,48 @@ impl Agent {
             let req = ChatRequest { system: &system, messages: &self.history, tools: &specs };
             let turn = self.provider.chat(&req, &on_delta).await?;
 
-            let mut parts = Vec::new();
+            let stop = turn.stop_reason.as_deref().unwrap_or("");
+            let lang = self.config.read().unwrap().language;
+            if matches!(stop, "refusal" | "content_filter") {
+                anyhow::bail!(match lang {
+                    crate::i18n::Lang::Es => "El modelo ha rechazado esta petición. Reformúlela o cambie de proveedor.",
+                    crate::i18n::Lang::En => "The model declined this request. Rephrase it or switch provider.",
+                });
+            }
+            let truncated = matches!(stop, "max_tokens" | "length");
+
             if !turn.text.trim().is_empty() {
                 if !final_text.is_empty() {
                     final_text.push_str("\n\n");
                 }
                 final_text.push_str(turn.text.trim());
-                parts.push(Part::Text { text: turn.text.clone() });
             }
-            for c in &turn.tool_calls {
-                parts.push(Part::ToolUse { id: c.id.clone(), name: c.name.clone(), input: c.input.clone() });
-            }
+            let mut parts = turn.parts;
             if parts.is_empty() {
+                if !turn.text.trim().is_empty() {
+                    parts.push(Part::Text { text: turn.text.clone() });
+                }
+                for c in &turn.tool_calls {
+                    parts.push(Part::ToolUse { id: c.id.clone(), name: c.name.clone(), input: c.input.clone() });
+                }
+            }
+            if truncated {
+                // A cut-off tool call may have incomplete arguments: never run it.
+                parts.retain(|p| !matches!(p, Part::ToolUse { .. }));
+            }
+            if !parts.iter().any(|p| matches!(p, Part::Text { .. } | Part::ToolUse { .. })) {
                 parts.push(Part::Text { text: "…".into() });
             }
             self.history.push(Message { role: Role::Assistant, parts });
 
+            if truncated {
+                let note = match lang {
+                    crate::i18n::Lang::Es => "\n\n(Respuesta cortada: aumente max_tokens en Ajustes.)",
+                    crate::i18n::Lang::En => "\n\n(Reply cut off: raise max_tokens in Settings.)",
+                };
+                self.emit(AgentEvent::TextDelta(note.into()));
+                return Ok(final_text);
+            }
             if turn.tool_calls.is_empty() {
                 return Ok(final_text);
             }

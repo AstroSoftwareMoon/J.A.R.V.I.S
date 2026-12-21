@@ -1,6 +1,6 @@
 //! Settings window.
 
-use super::theme::{orbitron, Palette};
+use super::theme::{strong, Palette};
 use eframe::egui::{self, RichText};
 use jarvis_core::config::{Autonomy, ProviderConfig, ProviderKind, SttEngine, TtsEngine};
 use jarvis_core::{tr, Config, Lang};
@@ -28,6 +28,11 @@ pub enum SettingsAction {
     FetchModels(String),
 }
 
+/// Single-line text field with comfortable padding.
+fn field(text: &mut String) -> egui::TextEdit<'_> {
+    egui::TextEdit::singleline(text).margin(egui::Margin::symmetric(10, 6))
+}
+
 impl SettingsState {
     pub fn new(cfg: &Config) -> Self {
         Self {
@@ -43,19 +48,30 @@ impl SettingsState {
         let lang = self.draft.language;
         let mut action = SettingsAction::None;
         let mut open = true;
-        egui::Window::new(RichText::new(tr(lang, "btn.settings").to_uppercase()).font(orbitron(15.0)).color(pal.accent))
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(true)
-            .default_size([640.0, 600.0])
+        let frame = egui::Frame::window(&ctx.style()).inner_margin(24).corner_radius(24);
+        egui::Window::new("settings")
+            .title_bar(false)
+            .frame(frame)
+            .resizable(false)
+            .fixed_size([640.0, (ctx.screen_rect().height() - 150.0).clamp(360.0, 580.0)])
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
+                    ui.label(RichText::new(tr(lang, "btn.settings")).font(strong(20.0)).color(pal.white));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let tip = tr(lang, "btn.cancel");
+                        if super::hud::icon_button(ui, pal, super::hud::Icon::Close, 32.0, false, pal.accent, tip).clicked() {
+                            open = false;
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
                     for (tab, key) in [(Tab::General, "set.general"), (Tab::Providers, "set.providers"), (Tab::Voice, "set.voice")] {
-                        ui.selectable_value(&mut self.tab, tab, RichText::new(tr(lang, key)).font(orbitron(12.0)));
+                        ui.selectable_value(&mut self.tab, tab, RichText::new(tr(lang, key)).font(strong(13.5)));
                     }
                 });
-                ui.separator();
+                ui.add_space(8.0);
                 egui::ScrollArea::vertical().max_height(ui.available_height() - 60.0).auto_shrink([false, false]).show(ui, |ui| match self
                     .tab
                 {
@@ -69,13 +85,20 @@ impl SettingsState {
                 });
                 ui.separator();
                 ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(format!("{}: {}", tr(lang, "set.config_file"), jarvis_core::config::config_path().display()))
-                            .small()
-                            .weak(),
-                    );
+                    let path = jarvis_core::config::config_path().display().to_string();
+                    if ui.link(RichText::new(tr(lang, "set.config_file")).small()).on_hover_text(&path).clicked() {
+                        ui.ctx().copy_text(path);
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button(RichText::new(tr(lang, "btn.save")).strong().color(pal.accent)).clicked() {
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new(tr(lang, "btn.save")).font(strong(13.5)).color(egui::Color32::from_rgb(8, 24, 20)),
+                                )
+                                .fill(pal.accent),
+                            )
+                            .clicked()
+                        {
                             action = SettingsAction::Save;
                         }
                         if ui.button(tr(lang, "btn.cancel")).clicked() {
@@ -102,21 +125,21 @@ impl SettingsState {
 
             ui.label(tr(lang, "set.title"));
             let mut title = d.user_title.clone().unwrap_or_default();
-            if ui.add(egui::TextEdit::singleline(&mut title).hint_text(d.language.default_title())).changed() {
+            if ui.add(field(&mut title).hint_text(d.language.default_title())).changed() {
                 d.user_title = (!title.trim().is_empty()).then_some(title);
             }
             ui.end_row();
 
             ui.label(tr(lang, "set.name"));
             let mut name = d.user_name.clone().unwrap_or_default();
-            if ui.text_edit_singleline(&mut name).changed() {
+            if ui.add(field(&mut name)).changed() {
                 d.user_name = (!name.trim().is_empty()).then_some(name);
             }
             ui.end_row();
 
             ui.label(tr(lang, "set.location"));
             let mut loc = d.location.clone().unwrap_or_default();
-            if ui.add(egui::TextEdit::singleline(&mut loc).hint_text("Madrid, Malibu…")).changed() {
+            if ui.add(field(&mut loc).hint_text("Madrid, Bogotá…")).changed() {
                 d.location = (!loc.trim().is_empty()).then_some(loc);
             }
             ui.end_row();
@@ -129,31 +152,35 @@ impl SettingsState {
             });
             ui.end_row();
 
-            ui.label("UI scale");
+            ui.label(if lang == Lang::Es { "Tamaño de la interfaz" } else { "Interface size" });
             ui.add(egui::Slider::new(&mut d.ui.scale, 0.7..=1.8).step_by(0.05));
             ui.end_row();
 
-            ui.label("HUD hue");
+            ui.label(if lang == Lang::Es { "Color" } else { "Colour" });
             ui.add(egui::Slider::new(&mut d.ui.accent_hue, 0.0..=360.0).suffix("°"));
             ui.end_row();
 
-            ui.label("Boot animation");
+            ui.label(if lang == Lang::Es { "Animación de inicio" } else { "Start animation" });
             ui.checkbox(&mut d.ui.boot_animation, "");
             ui.end_row();
 
-            ui.label("Max tool steps");
+            ui.label(if lang == Lang::Es { "Pasos máximos por petición" } else { "Max steps per request" });
             ui.add(egui::DragValue::new(&mut d.max_tool_iterations).range(1..=40));
             ui.end_row();
         });
         ui.add_space(8.0);
         ui.label(tr(lang, "set.instructions"));
-        ui.add(egui::TextEdit::multiline(&mut d.custom_instructions).desired_rows(4).desired_width(f32::INFINITY).hint_text(
-            if lang == Lang::Es {
-                "Ej.: Soy desarrollador Rust. Sé aún más sarcástico."
-            } else {
-                "E.g.: I'm a Rust developer. Be extra sarcastic."
-            },
-        ));
+        ui.add(
+            egui::TextEdit::multiline(&mut d.custom_instructions)
+                .margin(egui::Margin::symmetric(12, 10))
+                .desired_rows(4)
+                .desired_width(f32::INFINITY)
+                .hint_text(if lang == Lang::Es {
+                    "Ej.: Soy desarrollador Rust. Sé aún más sarcástico."
+                } else {
+                    "E.g.: I'm a Rust developer. Be extra sarcastic."
+                }),
+        );
     }
 
     fn providers(&mut self, ui: &mut egui::Ui, lang: Lang, models: &HashMap<String, Vec<String>>) -> Option<String> {
@@ -179,14 +206,14 @@ impl SettingsState {
                 egui::Grid::new(format!("prov-{id}")).num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
                     ui.label("Name");
                     let mut name = p.display_name.clone().unwrap_or_default();
-                    if ui.text_edit_singleline(&mut name).changed() {
+                    if ui.add(field(&mut name)).changed() {
                         p.display_name = Some(name);
                     }
                     ui.end_row();
 
                     ui.label(tr(lang, "set.model"));
                     ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(&mut p.model).desired_width(220.0));
+                        ui.add(field(&mut p.model).desired_width(220.0));
                         if ui.small_button(tr(lang, "btn.fetch_models")).clicked() {
                             fetch = Some(id.clone());
                         }
@@ -207,7 +234,7 @@ impl SettingsState {
 
                     ui.label(tr(lang, "set.base_url"));
                     let mut url = p.base_url.clone().unwrap_or_default();
-                    if ui.add(egui::TextEdit::singleline(&mut url).desired_width(320.0).hint_text("(default)")).changed() {
+                    if ui.add(field(&mut url).desired_width(320.0).hint_text("(default)")).changed() {
                         p.base_url = (!url.trim().is_empty()).then_some(url);
                     }
                     ui.end_row();
@@ -215,14 +242,14 @@ impl SettingsState {
                     if p.kind != ProviderKind::Ollama || p.api_key.is_some() {
                         ui.label(tr(lang, "set.api_key"));
                         let mut key = p.api_key.clone().unwrap_or_default();
-                        if ui.add(egui::TextEdit::singleline(&mut key).password(true).desired_width(320.0)).changed() {
+                        if ui.add(field(&mut key).password(true).desired_width(320.0)).changed() {
                             p.api_key = (!key.trim().is_empty()).then_some(key);
                         }
                         ui.end_row();
 
                         ui.label(tr(lang, "set.api_key_env"));
                         let mut env = p.api_key_env.clone().unwrap_or_default();
-                        if ui.text_edit_singleline(&mut env).changed() {
+                        if ui.add(field(&mut env)).changed() {
                             p.api_key_env = (!env.trim().is_empty()).then_some(env);
                         }
                         ui.end_row();
@@ -231,6 +258,20 @@ impl SettingsState {
                     ui.label("Max tokens");
                     ui.add(egui::DragValue::new(&mut p.max_tokens).range(256..=128_000).speed(64));
                     ui.end_row();
+
+                    if p.kind == ProviderKind::Anthropic {
+                        ui.label(if lang == Lang::Es { "Esfuerzo" } else { "Effort" });
+                        let mut effort = p.effort.clone().unwrap_or_default();
+                        let auto = if lang == Lang::Es { "automático" } else { "automatic" };
+                        let shown = if effort.is_empty() { auto } else { effort.as_str() }.to_string();
+                        egui::ComboBox::from_id_salt(format!("effort-{id}")).selected_text(shown).show_ui(ui, |ui| {
+                            for e in ["", "low", "medium", "high", "xhigh", "max"] {
+                                ui.selectable_value(&mut effort, e.to_string(), if e.is_empty() { auto } else { e });
+                            }
+                        });
+                        p.effort = (!effort.is_empty()).then_some(effort);
+                        ui.end_row();
+                    }
 
                     if p.kind == ProviderKind::Ollama {
                         ui.label("Context (num_ctx)");
@@ -257,7 +298,7 @@ impl SettingsState {
         ui.separator();
         ui.horizontal(|ui| {
             ui.label("+");
-            ui.add(egui::TextEdit::singleline(&mut self.new_provider_name).hint_text("id (e.g. mistral)").desired_width(140.0));
+            ui.add(field(&mut self.new_provider_name).hint_text("id (e.g. mistral)").desired_width(140.0));
             egui::ComboBox::from_id_salt("newkind").selected_text(self.new_provider_kind.label()).show_ui(ui, |ui| {
                 for k in [ProviderKind::Anthropic, ProviderKind::OpenAi, ProviderKind::Ollama] {
                     ui.selectable_value(&mut self.new_provider_kind, k, k.label());
@@ -273,8 +314,9 @@ impl SettingsState {
                         base_url: None,
                         api_key: None,
                         api_key_env: None,
-                        max_tokens: 4096,
+                        max_tokens: 32_000,
                         temperature: None,
+                        effort: None,
                         context_window: None,
                         display_name: Some(id),
                         headers: Default::default(),
@@ -303,21 +345,21 @@ impl SettingsState {
             ui.end_row();
             match v.tts_engine {
                 TtsEngine::System => {
-                    for (label, field) in [("Voice ES", &mut v.system_voice_es), ("Voice EN", &mut v.system_voice_en)] {
+                    for (label, slot) in [("Voice ES", &mut v.system_voice_es), ("Voice EN", &mut v.system_voice_en)] {
                         ui.label(label);
-                        let mut s = field.clone().unwrap_or_default();
-                        if ui.add(egui::TextEdit::singleline(&mut s).hint_text("(auto)")).changed() {
-                            *field = (!s.trim().is_empty()).then_some(s);
+                        let mut s = slot.clone().unwrap_or_default();
+                        if ui.add(field(&mut s).hint_text("(auto)")).changed() {
+                            *slot = (!s.trim().is_empty()).then_some(s);
                         }
                         ui.end_row();
                     }
                 }
                 TtsEngine::OpenAi => {
                     ui.label("Base URL");
-                    ui.text_edit_singleline(&mut v.openai_tts_base_url);
+                    ui.add(field(&mut v.openai_tts_base_url));
                     ui.end_row();
                     ui.label("Model");
-                    ui.text_edit_singleline(&mut v.openai_tts_model);
+                    ui.add(field(&mut v.openai_tts_model));
                     ui.end_row();
                     ui.label("Voice");
                     egui::ComboBox::from_id_salt("oaivoice").selected_text(v.openai_tts_voice.clone()).show_ui(ui, |ui| {
@@ -327,7 +369,7 @@ impl SettingsState {
                     });
                     ui.end_row();
                     ui.label("Key env");
-                    ui.text_edit_singleline(&mut v.openai_tts_api_key_env);
+                    ui.add(field(&mut v.openai_tts_api_key_env));
                     ui.end_row();
                     ui.label("Style");
                     ui.add(egui::TextEdit::multiline(&mut v.openai_tts_instructions).desired_rows(3));
@@ -335,24 +377,24 @@ impl SettingsState {
                 }
                 TtsEngine::ElevenLabs => {
                     ui.label("Voice ID");
-                    ui.text_edit_singleline(&mut v.elevenlabs_voice_id);
+                    ui.add(field(&mut v.elevenlabs_voice_id));
                     ui.end_row();
                     ui.label("Model");
-                    ui.text_edit_singleline(&mut v.elevenlabs_model);
+                    ui.add(field(&mut v.elevenlabs_model));
                     ui.end_row();
                     ui.label("Key env");
-                    ui.text_edit_singleline(&mut v.elevenlabs_api_key_env);
+                    ui.add(field(&mut v.elevenlabs_api_key_env));
                     ui.end_row();
                 }
                 TtsEngine::Piper => {
                     ui.label("piper binary");
-                    ui.text_edit_singleline(&mut v.piper_binary);
+                    ui.add(field(&mut v.piper_binary));
                     ui.end_row();
-                    for (label, field) in [("Model ES (.onnx)", &mut v.piper_model_es), ("Model EN (.onnx)", &mut v.piper_model_en)] {
+                    for (label, slot) in [("Model ES (.onnx)", &mut v.piper_model_es), ("Model EN (.onnx)", &mut v.piper_model_en)] {
                         ui.label(label);
-                        let mut s = field.clone().unwrap_or_default();
-                        if ui.text_edit_singleline(&mut s).changed() {
-                            *field = (!s.trim().is_empty()).then_some(s);
+                        let mut s = slot.clone().unwrap_or_default();
+                        if ui.add(field(&mut s)).changed() {
+                            *slot = (!s.trim().is_empty()).then_some(s);
                         }
                         ui.end_row();
                     }
@@ -373,7 +415,7 @@ impl SettingsState {
                 SttEngine::OpenAi => {
                     ui.label("Base URL");
                     ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(&mut v.stt_base_url).desired_width(260.0));
+                        ui.add(field(&mut v.stt_base_url).desired_width(260.0));
                         if ui.small_button("OpenAI").clicked() {
                             v.stt_base_url = "https://api.openai.com/v1".into();
                             v.stt_model = "whisper-1".into();
@@ -387,16 +429,16 @@ impl SettingsState {
                     });
                     ui.end_row();
                     ui.label("Model");
-                    ui.text_edit_singleline(&mut v.stt_model);
+                    ui.add(field(&mut v.stt_model));
                     ui.end_row();
                     ui.label("Key env");
-                    ui.text_edit_singleline(&mut v.stt_api_key_env);
+                    ui.add(field(&mut v.stt_api_key_env));
                     ui.end_row();
                 }
                 SttEngine::Local => {
                     ui.label("ggml model path");
                     let mut s = v.whisper_model_path.clone().unwrap_or_default();
-                    if ui.text_edit_singleline(&mut s).changed() {
+                    if ui.add(field(&mut s)).changed() {
                         v.whisper_model_path = (!s.trim().is_empty()).then_some(s);
                     }
                     ui.end_row();
@@ -411,7 +453,7 @@ impl SettingsState {
             });
             ui.end_row();
             ui.label(tr(lang, "set.wake"));
-            ui.text_edit_singleline(&mut v.wake_word);
+            ui.add(field(&mut v.wake_word));
             ui.end_row();
             ui.label("Microphone");
             let current = v.input_device.clone().unwrap_or_else(|| "(default)".into());
@@ -426,7 +468,7 @@ impl SettingsState {
             ui.vertical(|ui| {
                 ui.add(egui::Slider::new(&mut v.vad_threshold, 0.003..=0.12).logarithmic(true));
                 let (rect, _) = ui.allocate_exact_size(egui::vec2(260.0, 6.0), egui::Sense::hover());
-                ui.painter().rect_filled(rect, 1.0, pal.a(pal.accent, 0.12));
+                ui.painter().rect_filled(rect, 1.0, super::theme::veil(0.10));
                 let mut lvl = rect;
                 lvl.set_width(rect.width() * (mic_level / 8.0 * 8.0).clamp(0.0, 1.0));
                 ui.painter().rect_filled(lvl, 1.0, pal.green);
