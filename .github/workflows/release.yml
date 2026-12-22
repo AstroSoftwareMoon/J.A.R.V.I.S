@@ -18,7 +18,28 @@ env:
   TAG: ${{ github.event.inputs.tag || github.ref_name }}
 
 jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - name: Create the release or refresh its notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="docs/release-notes/${TAG}.md"
+          [ -f "$notes" ] || echo "J.A.R.V.I.S. ${TAG}" > "$notes"
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release edit "$TAG" --title "J.A.R.V.I.S. $TAG" --notes-file "$notes"
+          else
+            gh release create "$TAG" --verify-tag --title "J.A.R.V.I.S. $TAG" --notes-file "$notes"
+          fi
+
+  # Every platform uploads its own files as soon as they are ready, so a slow or
+  # missing runner never holds back the others.
   build:
+    needs: release
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -66,35 +87,8 @@ jobs:
           for asset in *; do
             if command -v sha256sum > /dev/null; then sha256sum "$asset"; else shasum -a 256 "$asset"; fi > "$asset.sha256"
           done
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.name }}
-          path: out/*
-          if-no-files-found: error
-
-  publish:
-    needs: build
-    # One missing platform must not hold back the others. Re-running the failed
-    # job later adds its files to the same release.
-    if: ${{ always() }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.TAG }}
-      - uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
-      - name: Release notes
-        run: |
-          notes="docs/release-notes/${TAG}.md"
-          [ -f "$notes" ] || echo "J.A.R.V.I.S. ${TAG}" > "$notes"
-          echo "NOTES=$notes" >> "$GITHUB_ENV"
-      - uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ env.TAG }}
-          name: J.A.R.V.I.S. ${{ env.TAG }}
-          body_path: ${{ env.NOTES }}
-          files: dist/*
-          fail_on_unmatched_files: true
+      - name: Upload to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" out/* --clobber
