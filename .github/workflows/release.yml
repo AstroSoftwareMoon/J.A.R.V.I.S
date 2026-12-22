@@ -19,16 +19,16 @@ env:
 
 jobs:
   build:
-    name: ${{ matrix.target }}
+    name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-22.04, target: x86_64-unknown-linux-gnu, ext: "" }
-          - { os: windows-latest, target: x86_64-pc-windows-msvc, ext: ".exe" }
-          - { os: macos-latest, target: aarch64-apple-darwin, ext: "" }
-          - { os: macos-latest, target: x86_64-apple-darwin, ext: "" }
+          - { name: linux, os: ubuntu-22.04, targets: x86_64-unknown-linux-gnu, ext: "" }
+          - { name: windows, os: windows-latest, targets: x86_64-pc-windows-msvc, ext: ".exe" }
+          # Both Mac builds share one runner: they are scarce and can queue for long.
+          - { name: macos, os: macos-latest, targets: "aarch64-apple-darwin,x86_64-apple-darwin", ext: "" }
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,41 +36,47 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.targets }}
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.target }}
+          key: ${{ matrix.name }}
       - name: Linux dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
-      - name: Build
-        run: cargo build --release --locked --target ${{ matrix.target }}
-      - name: Package
+      - name: Build and package
         shell: bash
+        env:
+          TARGETS: ${{ matrix.targets }}
+          EXT: ${{ matrix.ext }}
         run: |
-          name=jarvis-${TAG}-${{ matrix.target }}
-          mkdir -p "$name"
-          cp target/${{ matrix.target }}/release/jarvis${{ matrix.ext }} "$name/"
-          cp target/${{ matrix.target }}/release/jarvis-hud${{ matrix.ext }} "$name/"
-          cp README.md LICENSE CHANGELOG.md config.example.toml "$name/"
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            7z a "$name.zip" "$name" > /dev/null
-            asset="$name.zip"
-          else
-            tar czf "$name.tar.gz" "$name"
-            asset="$name.tar.gz"
-          fi
-          if command -v sha256sum >/dev/null; then sha256sum "$asset" > "$asset.sha256"; else shasum -a 256 "$asset" > "$asset.sha256"; fi
-          echo "ASSET=$asset" >> "$GITHUB_ENV"
+          mkdir -p out
+          for target in ${TARGETS//,/ }; do
+            cargo build --release --locked --target "$target"
+            name="jarvis-${TAG}-${target}"
+            mkdir -p "$name"
+            cp "target/$target/release/jarvis$EXT" "target/$target/release/jarvis-hud$EXT" "$name/"
+            cp README.md LICENSE CHANGELOG.md config.example.toml "$name/"
+            if [ "$RUNNER_OS" = "Windows" ]; then
+              7z a "out/$name.zip" "$name" > /dev/null
+            else
+              tar czf "out/$name.tar.gz" "$name"
+            fi
+          done
+          cd out
+          for asset in *; do
+            if command -v sha256sum > /dev/null; then sha256sum "$asset"; else shasum -a 256 "$asset"; fi > "$asset.sha256"
+          done
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.target }}
-          path: |
-            ${{ env.ASSET }}
-            ${{ env.ASSET }}.sha256
+          name: ${{ matrix.name }}
+          path: out/*
+          if-no-files-found: error
 
   publish:
     needs: build
+    # One missing platform must not hold back the others. Re-running the failed
+    # job later adds its files to the same release.
+    if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
